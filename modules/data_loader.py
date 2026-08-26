@@ -1,0 +1,1326 @@
+"""
+S&OP Planning Engine - Data Loader
+Reads ONLY raw input sheets (not the Planning sheet).
+"""
+
+import re
+
+import pandas as pd
+import numpy as np
+from datetime import datetime
+from typing import Dict, List, Optional, Tuple, Set
+from pathlib import Path
+from collections import defaultdict
+
+from modules.models import (
+    Material, BOMItem, RoutingItem, Machine, MachineGroup,
+    SafetyStockConfig, PlanningConfig, ProductType, ShiftSystem,
+    ValuationParameters, SalesPriceItem, RawMaterialCost, MachineCost
+)
+
+# Some sites paste their SAP stock export as raw text, so numeric cells arrive
+# carrying a unit or currency and thousands separators:
+#   '2833.768 TO' | '15999 PC' | '27.00 M' | '2,895,386.20    EUR' | '- 93.72    EUR'
+# The minus sign may stand apart from the digits. The whitespace before the unit
+# is mandatory in this pattern: it keeps codes like '054C' (storage location) and
+# dates like '28.01.2027' from being read as numbers.
+_SAP_NUMBER_RE = re.compile(r"^\s*-?\s*[\d,]+(?:\.\d+)?(?:\s+[A-Za-z][A-Za-z0-9]{0,4})?\s*$")
+
+
+class DataLoader:
+    def __init__(self, excel_file=None, extract_files=None, config_overrides=None,
+                 master_data=None):
+        if excel_file is None and extract_files is None and master_data is None:
+            raise ValueError(
+                "Either excel_file, extract_files or master_data must be provided.")
+
+        self.config_overrides = config_overrides or {}
+        # App-managed master store (master-config vervanging): serialized
+        # POST-PARSE master structures that replace the base workbook. Only
+        # consulted when no workbook is given — the xlsm path is untouched.
+        self.master_data = master_data
+
+        self.extract_files = extract_files
+
+        if excel_file is not None:
+            self.file_path = Path(excel_file)
+            if not self.file_path.exists():
+                raise FileNotFoundError(f"File not found: {excel_file}")
+            self.excel_file = pd.ExcelFile(excel_file)
+        else:
+            self.file_path = None
+            self.excel_file = None
+
+        self.config: Optional[PlanningConfig] = None
+        self.materials: Dict[str, Material] = {}
+        self.bom: List[BOMItem] = []
+        self.routing: Dict[str, List[RoutingItem]] = {}
+        self.machines: Dict[str, Machine] = {}
+        self.machine_groups: Dict[str, MachineGroup] = {}
+        self.forecasts: Dict[str, Dict[str, float]] = {}
+        self.forecast_first_period: Optional[str] = None  # earliest period key in Forecast sheet
+        self.stock_levels: Dict[str, float] = {}
+        self.stock: Dict[str, Dict[str, float]] = {}  # NEW: includes both qty and value
+        self.safety_stock: Dict[str, SafetyStockConfig] = {}
+        self.periods: List[str] = []
+
+        self.fte_hours_per_year: float = 1492
+        self.shift_hours: Dict[str, float] = {}
+        self.default_shift_name: str = '3-shift system'  # VBA default: FTE sheet row 4 (second dropdown option)
+        self.purchase_lead_times: Dict[str, int] = {}
+        self.purchase_moq: Dict[str, float] = {}
+        self.purchase_actuals: Dict[str, Dict[str, float]] = {}
+        self.purchase_sheet_materials: Set[str] = set()
+        self.purchased_and_produced: Dict[str, float] = {}
+        self.bom_levels: Dict[str, int] = {}
+        # BOM cycles found in the workbook (BUGS.md M6): detected and warned
+        # about, never auto-fixed — cascade numbers stay untouched.
+        self.bom_cycle_warnings: List[List[str]] = []
+        # Numeric cells that could not be parsed (see _parse_sap_number). Surfaced
+        # rather than silently defaulted, because a silent 0 is silently wrong stock.
+        self.sap_number_warnings: List[Tuple[str, str]] = []
+        # UoM guard (modules/uom_guard.py): kg-in-ton suspects found in the
+        # loaded BOM, the confirmed conversion factors that were applied, and
+        # recipes whose mass balance stays implausible. Populated by
+        # _apply_uom_guard() on every load, after the BOM is parsed.
+        self.uom_suspects: list = []
+        self.uom_recipe_warnings: list = []
+        self.uom_overrides_applied: List[Tuple[str, float, int]] = []
+        self.uom_double_warnings: List[str] = []
+        # Master-consistency: transactional references (BOM/forecast/stock)
+        # to materials the master does not (actively) know. Populated by
+        # _check_master_consistency() on every load.
+        self.master_consistency_warnings: List[dict] = []
+        
+        # Financial data (NEW)
+        self.sales_prices: Dict[str, SalesPriceItem] = {}
+        self.material_costs: Dict[str, RawMaterialCost] = {}
+        self.machine_costs: Dict[str, MachineCost] = {}
+        self.valuation_params: Optional[ValuationParameters] = None
+
+    def load_all(self) -> 'DataLoader':
+        if self.file_path is not None:
+            print(f"Loading raw data from: {self.file_path.name}")
+        else:
+            print("Loading raw data from extract files")
+        print("-" * 60)
+
+        # Master store path: hydrate every master structure from the app-
+        # managed store instead of the base workbook. The store holds the
+        # OUTPUT of the xlsm loaders (serialized once at import), so this is
+        # deserialization, not a second parser. Transactional data still
+        # comes from the monthly extracts below.
+        if self.master_data is not None and self.excel_file is None:
+            from modules.master_data import finalize_shift_systems, hydrate_loader
+            hydrate_loader(self, self.master_data)
+            # pap_replace: de store levert de masterdefault, de sessie-
+            # override is de volledige PAP-set van deze sessie (zie
+            # _apply_pap_override) — mergen zou verwijderingen negeren.
+            self._apply_config_overrides(pap_replace=True)
+            finalize_shift_systems(self)
+            self._apply_valuation_overrides()
+            self._extend_machine_availability_to_periods()
+            print(f"  Master store: {len(self.materials)} materials, "
+                  f"{len(self.machines)} machines (schema v{self.master_data.get('schema_version')})")
+
+        # Always load config/materials/machines from xlsm when available
+        if self.excel_file is not None:
+            self._load_config()
+            self._apply_config_overrides()
+            self._load_fte_config()
+            self._load_materials()
+
+        # BOM: extract file takes priority, else xlsm
+        if self.extract_files:
+            self._load_bom_from_extract()
+        else:
+            self._load_bom()
+
+        if self.excel_file is not None:
+            self._load_machines()
+
+        # Routing: extract file takes priority, else xlsm
+        if self.extract_files:
+            self._load_routing_from_extract()
+        else:
+            self._load_routing()
+
+        # Forecast: extract file takes priority, else xlsm
+        if self.extract_files:
+            self._load_forecast_from_extract()
+        else:
+            self._load_forecasts()
+
+        # Stock: extract file takes priority, else xlsm
+        if self.extract_files:
+            self._load_stock_from_extract()
+        else:
+            self._load_stock_levels()
+
+        if self.excel_file is not None:
+            self._load_safety_stock()
+            self._load_purchase_sheet()
+            self._load_purchase_actuals()
+
+        self._calculate_bom_levels()
+        self._warn_on_bom_cycles()
+
+        if self.excel_file is not None:
+            self._load_avg_sales_price()
+            self._load_cost_raw_material()
+            self._load_cost_machine_hour()
+            self._load_valuation_params()
+            # App-managed master data overlays the workbook (the app is the
+            # source of truth once a master store exists): store entries
+            # replace matching workbook entries and add app-only ones, while
+            # the workbook keeps supplying Config anchors, transactional
+            # sheets and purchase actuals. Without a store this is a no-op.
+            if self.master_data is not None:
+                from modules.master_data import overlay_master_data
+                overlay_master_data(self, self.master_data)
+                print(f"  Master store overlay: {len(self.master_data.get('materials') or [])} "
+                      f"materialen (app is bron van waarheid)")
+            self._apply_valuation_overrides()
+
+        # UoM-guard en masterdata-consistentie draaien op de DEFINITIEVE
+        # master, dus ná de store-overlay: eerder oordeelden ze over
+        # werkboekdata die daarna nog door de app-masterdata werd vervangen
+        # (materiaal in de app toegevoegd → warning bleef; in de app
+        # gedeactiveerd → warning ontbrak; store-only verpakking → valse
+        # UoM-verdachten).
+        self._apply_uom_guard()
+        self._check_master_consistency()
+
+        print("-" * 60)
+        print(f"  Materials: {len(self.materials)}, BOM: {len(self.bom)}, Routings: {sum(len(v) for v in self.routing.values())}")
+        print(f"  Machines: {len(self.machines)}, Groups: {len(self.machine_groups)}")
+        print(f"  Forecasts: {len(self.forecasts)}, Stock: {len(self.stock_levels)}, Safety: {len(self.safety_stock)}")
+        ml = max(self.bom_levels.values()) if self.bom_levels else 0
+        print(f"  BOM levels: {ml+1} (0..{ml})")
+        return self
+
+    def _safe_float(self, value, default=0.0):
+        if pd.isna(value):
+            return default
+        try:
+            return float(value)
+        except (ValueError, TypeError):
+            return default
+
+    @staticmethod
+    def _norm_material(value) -> str:
+        """Normalise a material number so it keys consistently across sheets.
+
+        Sheets differ in whether they store material numbers as text or as
+        numbers. When a sheet stores them numerically, pandas hands back
+        600004481.0, and `str()` turns that into '600004481.0' — which matches
+        nothing in the material master ('600004481'), so the row silently joins
+        to nothing. Whole numbers are therefore rendered in integral form.
+        """
+        if value is None:
+            return ""
+        if isinstance(value, bool):
+            return str(value)
+        if isinstance(value, (int, np.integer)):
+            return str(int(value))
+        if isinstance(value, (float, np.floating)):
+            if pd.isna(value):
+                return ""
+            return str(int(value)) if float(value).is_integer() else str(value)
+        text = str(value).strip()
+        if re.fullmatch(r"-?\d+\.0+", text):  # already stringified as '600004481.0'
+            text = text.split(".")[0]
+        return text
+
+    def _parse_sap_number(self, value, default: float = 0.0, context: str = "") -> float:
+        """Read a numeric cell that may carry SAP unit/currency formatting.
+
+        Real numbers pass straight through, so workbooks that already store
+        numerics (NLX1, Winterswijk) parse exactly as before. Text that does not
+        match the SAP number shape is recorded in `sap_number_warnings` instead of
+        quietly becoming `default`: unlike `_safe_float`, this must never turn an
+        unreadable stock figure into a silent 0.
+        """
+        if value is None:
+            return default
+        if pd.api.types.is_scalar(value) and pd.isna(value):
+            return default
+        if isinstance(value, bool):
+            return default
+        if isinstance(value, (int, float, np.integer, np.floating)):
+            return float(value)
+
+        text = str(value).strip()
+        if not text or text.lower() == "nan":
+            return default
+        try:
+            return float(text)  # plain numeric string
+        except ValueError:
+            pass
+        if not _SAP_NUMBER_RE.match(text):
+            self.sap_number_warnings.append((context, text))
+            return default
+        cleaned = re.sub(r"[A-Za-z]", "", text).replace(",", "")  # drop unit + thousands
+        cleaned = re.sub(r"\s+", "", cleaned)                     # '- 93.72' -> '-93.72'
+        try:
+            return float(cleaned)
+        except ValueError:
+            self.sap_number_warnings.append((context, text))
+            return default
+
+    def _report_sap_number_warnings(self, where: str):
+        if not self.sap_number_warnings:
+            return
+        print(f"  WARNING: {len(self.sap_number_warnings)} unreadable numeric cell(s) in {where}; "
+              f"treated as 0 — check the export formatting:")
+        for ctx, raw in self.sap_number_warnings[:5]:
+            print(f"    {ctx}: {raw!r}")
+
+    def _load_config(self):
+        try:
+            df = pd.read_excel(self.excel_file, sheet_name='Config')
+            initial_date = datetime(2025, 12, 1)
+            forecast_months = 12
+            forecast_actuals_months = 12
+            site = "NLX1"
+            unlimited_machine = ["PBA99"]
+            align_to_month = True  # Line 01 carries the forecast of its own month
+
+            for col in df.columns:
+                if isinstance(col, datetime):
+                    initial_date = col
+                    break
+
+            for _, row in df.iterrows():
+                param = str(row.iloc[0]) if pd.notna(row.iloc[0]) else ""
+                value = row.iloc[1] if len(row) > 1 and pd.notna(row.iloc[1]) else None
+                if param == "ForecastMonths" and value:
+                    forecast_months = int(value)
+                elif param == "ForecastActualsMonths" and value:
+                    forecast_actuals_months = int(value)
+                elif param == "Site" and value:
+                    site = str(value)
+                elif param == "MachineUnlimitedCapacity" and value:
+                    unlimited_machine = [m.strip() for m in str(value).split(',') if m.strip()]
+                elif param == "ForecastAlignToMonth" and value is not None:
+                    align_to_month = str(value).strip().lower() in ('1', 'true', 'yes', 'ja', 'x')
+                elif param == "PurchasedAndProducedMaterials" and value:
+                    for entry in str(value).split(','):
+                        parts = entry.strip().split(':')
+                        if len(parts) == 2:
+                            self.purchased_and_produced[parts[0].strip()] = float(parts[1].strip())
+
+            self.config = PlanningConfig(
+                initial_date=initial_date, forecast_months=forecast_months,
+                site=site, unlimited_capacity_machine=unlimited_machine,
+                forecast_align_to_month=align_to_month,
+            )
+            self.forecast_actuals_months = forecast_actuals_months
+            self.periods = self.config.get_periods()
+            print(f"  Config: {forecast_months}mo from {initial_date.strftime('%Y-%m')}, site={site}")
+            print(f"  ForecastActualsMonths: {forecast_actuals_months}")
+            if self.purchased_and_produced:
+                print(f"  PurchasedAndProduced: {self.purchased_and_produced}")
+        except Exception as e:
+            print(f"  Config warning: {e}")
+            self.config = PlanningConfig(initial_date=datetime(2025, 12, 1))
+            self.periods = self.config.get_periods()
+
+    def _apply_config_overrides(self, pap_replace: bool = False):
+        """Apply global config overrides on top of what was read from the xlsm Config sheet."""
+        ov = self.config_overrides
+        if not ov or self.config is None:
+            return
+        if ov.get('site'):
+            self.config.site = ov['site']
+        if ov.get('forecast_months'):
+            self.config.forecast_months = int(ov['forecast_months'])
+            self.periods = self.config.get_periods()
+        if ov.get('unlimited_machines'):
+            machines = [m.strip() for m in str(ov['unlimited_machines']).split(',') if m.strip()]
+            if machines:
+                self.config.unlimited_capacity_machine = machines
+        if ov.get('forecast_align_to_month') is not None:
+            self.config.forecast_align_to_month = bool(ov['forecast_align_to_month'])
+        self._apply_pap_override(replace=pap_replace)
+        if ov.get('site'):
+            print(f"  [config override] site={self.config.site}, unlimited={self.config.unlimited_capacity_machine}")
+
+    def _apply_pap_override(self, replace: bool = False):
+        """Pas de sessie-PAP-override (wat-als) toe op de huidige basis.
+
+        Apart aanroepbaar omdat de master-store-overlay de basis LATER kan
+        vervangen (masterdefault); de sessie-override moet daarna opnieuw
+        winnen.
+
+        De override-string is een VOLLEDIGE opgave van de PAP-set van deze
+        sessie (de editor schrijft altijd de hele lijst weg), geen delta.
+        Met de masterstore als basis vervangt hij die basis daarom
+        (``replace=True``): anders kon een via de editor VERWIJDERDE split
+        nooit verdwijnen — de masterdefault zette hem bij elke herbouw stil
+        terug. Op het werkboekpad blijft het een merge over de
+        werkboekbasis (historisch gedrag, golden-relevant). Een lege string
+        betekent BEWUST leeg en is dus iets anders dan 'geen override'."""
+        ov = self.config_overrides or {}
+        if 'purchased_and_produced' not in ov:
+            return
+        parsed = {}
+        for entry in str(ov.get('purchased_and_produced') or '').split(','):
+            parts = entry.strip().split(':')
+            if len(parts) == 2:
+                try:
+                    parsed[parts[0].strip()] = float(parts[1].strip())
+                except ValueError:
+                    pass
+        if replace:
+            self.purchased_and_produced = parsed
+        else:
+            self.purchased_and_produced.update(parsed)
+
+    def _apply_valuation_overrides(self):
+        """Override valuation parameters with values from global config."""
+        ov = self.config_overrides.get('valuation_params')
+        if not ov:
+            return
+        self.valuation_params = ValuationParameters(
+            direct_fte_cost_per_month=float(ov.get('1', 0) or 0),
+            indirect_fte_cost_per_month=float(ov.get('2', 0) or 0),
+            overhead_cost_per_month=float(ov.get('3', 0) or 0),
+            sga_cost_per_month=float(ov.get('4', 0) or 0),
+            depreciation_per_year=float(ov.get('5', 0) or 0),
+            net_book_value=float(ov.get('6', 0) or 0),
+            days_sales_outstanding=int(float(ov.get('7', 0) or 0)),
+            days_payable_outstanding=int(float(ov.get('8', 0) or 0)),
+        )
+        print("  [config override] valuation_params applied")
+
+    def _load_fte_config(self):
+        try:
+            df = pd.read_excel(self.excel_file, sheet_name='FTE sheet')
+            shift_entries_ordered = []
+            for _, row in df.iterrows():
+                type_val = str(row.get('Type', '')).strip()
+                hours = row.get('Hours per year')
+                if pd.notna(hours):
+                    if type_val == 'FTE':
+                        self.fte_hours_per_year = float(hours)
+                    elif '2-shift' in type_val.lower():
+                        self.shift_hours['2-shift system'] = float(hours) / 12
+                        shift_entries_ordered.append('2-shift system')
+                    elif '3-shift' in type_val.lower():
+                        self.shift_hours['3-shift system'] = float(hours) / 12
+                        shift_entries_ordered.append('3-shift system')
+                    elif '24/7' in type_val.lower():
+                        self.shift_hours['24/7 production'] = float(hours) / 12
+                        shift_entries_ordered.append('24/7 production')
+            # VBA MachineGroupShiftAvailability: default AUX1 = FTE sheet row 4 = second dropdown option
+            # (dropdown lists shift entries starting from row 3; row 4 is index 1 = second shift entry)
+            if len(shift_entries_ordered) >= 2:
+                self.default_shift_name = shift_entries_ordered[1]
+            elif len(shift_entries_ordered) == 1:
+                self.default_shift_name = shift_entries_ordered[0]
+            if '3-shift system' not in self.shift_hours:
+                self.shift_hours['3-shift system'] = 520
+            print(f"  FTE config: {self.fte_hours_per_year} hours/year, default shift: {self.default_shift_name}")
+        except Exception as e:
+            print(f"  FTE config warning: {e}")
+            self.shift_hours = {'3-shift system': 520}
+
+    def _load_materials(self):
+        df = pd.read_excel(self.excel_file, sheet_name='Material master')
+        for _, row in df.iterrows():
+            mat_num = str(row.get('Material number (SKU)', '')).strip()
+            if not mat_num or mat_num == 'nan':
+                continue
+            product_type_str = str(row.get(
+                'Product type (packaged material/bulk material/raw material/packaging goods/other)', ''))
+            self.materials[mat_num] = Material(
+                material_number=mat_num,
+                name=str(row.get('Material name (SKU)', '')),
+                product_type=ProductType.from_string(product_type_str),
+                product_family=str(row.get('Product family', '') or ''),
+                spc_product=str(row.get('SPC product', '') or '') if pd.notna(row.get('SPC product')) else '',
+                product_cluster=str(row.get('Product cluster', '') or '') if pd.notna(row.get('Product cluster')) else '',
+                product_name=str(row.get('Product name', '') or '') if pd.notna(row.get('Product name')) else '',
+                production_line=str(row.get('Production line', '') or '') if pd.notna(row.get('Production line')) else None,
+                grouped_production_line=str(row.get('Grouped production line', '') or '') if pd.notna(row.get('Grouped production line')) else None,
+                mill_machine_group=str(row.get('Mill machine group', '') or '') if pd.notna(row.get('Mill machine group')) else None,
+                packaging_machine_group=str(row.get('Packaging machine group', '') or '') if pd.notna(row.get('Packaging machine group')) else None,
+                truck_operation=int(row.get('Truck operation', 0)) if pd.notna(row.get('Truck operation')) else 0,
+                fte_requirements=float(row.get('FTE requirements', 0)) if pd.notna(row.get('FTE requirements')) else 0,
+                ton_per_truck=float(row.get('Ton per truck')) if pd.notna(row.get('Ton per truck')) else None,
+                time_per_truck=float(row.get('Time per truck')) if pd.notna(row.get('Time per truck')) else None,
+                control_room=int(row.get('Control Room', 0)) if pd.notna(row.get('Control Room')) else 0,
+                default_inventory_value=self._safe_float(row.get('Default inventory value', 0)),
+                is_active=(row.get('Active', 1) if pd.notna(row.get('Active', 1)) else 1) == 1,
+                product_type_raw=product_type_str,
+            )
+        print(f"  Materials: {len(self.materials)}")
+
+    # Recognized names for an optional component-UoM column in the BOM
+    # sheet/extract. Today's SAP export lacks the column; when it appears,
+    # units become authoritative and the heuristic guard steps back.
+    _BOM_UOM_COLUMNS = {'component uom', 'component unit', 'component base unit', 'meins'}
+
+    @classmethod
+    def _find_bom_uom_column(cls, df) -> Optional[str]:
+        for col in df.columns:
+            if str(col).strip().lower() in cls._BOM_UOM_COLUMNS:
+                return col
+        return None
+
+    @staticmethod
+    def _component_uom_and_factor(row, uom_col) -> Tuple[Optional[str], float]:
+        """Read the component unit (if any) and the mass factor to tons.
+
+        Non-mass units (PC, ST, PAL, ...) return factor 1.0: piece goods are
+        not converted, only marked so the UoM guard excludes them from the
+        mass balance.
+        """
+        from modules.uom_guard import MASS_UNIT_FACTORS
+        if uom_col is None:
+            return None, 1.0
+        unit = str(row.get(uom_col, '') or '').strip().upper()
+        if not unit or unit == 'NAN':
+            return None, 1.0
+        return unit, MASS_UNIT_FACTORS.get(unit, 1.0)
+
+    def _apply_uom_guard(self):
+        """Apply confirmed UoM conversions, then scan the BOM for suspects.
+
+        Runs on every load, directly after the BOM is parsed and before any
+        engine consumes it. Overrides arrive via config_overrides
+        ('uom_overrides': {component -> factor}) so every rebuild path applies
+        them identically. Detection runs AFTER application, which makes the
+        pass idempotent: converted components have plausible ratios and are
+        not re-flagged. Detection never mutates anything — suspects are
+        surfaced for the user to confirm, and only confirmed factors are
+        ever applied.
+        """
+        from modules.uom_guard import analyze_bom, apply_uom_overrides
+
+        overrides = self.config_overrides.get('uom_overrides') or {}
+        self.uom_overrides_applied = apply_uom_overrides(self.bom, overrides)
+        self.uom_double_warnings = []
+        for component, factor, rows in self.uom_overrides_applied:
+            if rows:
+                print(f"  [uom] conversion applied to {component}: x{factor} ({rows} BOM rows)")
+                self._warn_if_double_converted(component)
+
+        # Packaging goods (big bags, pallets) legitimately ride along at 1-2
+        # pieces per ton: the material master knows their type, so they stay
+        # outside the mass balance instead of tripping it.
+        piece_components = {
+            num for num, mat in self.materials.items()
+            if mat.product_type == ProductType.PACKAGING_GOODS
+        }
+        self.uom_suspects, self.uom_recipe_warnings = analyze_bom(
+            self.bom, piece_components=piece_components)
+        if self.uom_suspects:
+            names = ', '.join(s.component_material for s in self.uom_suspects)
+            print(f"  [uom] WARNING: {len(self.uom_suspects)} component(s) look kg-entered "
+                  f"in ton recipes: {names} — user confirmation required")
+        for w in self.uom_recipe_warnings:
+            print(f"  [uom] WARNING: recipe {w.parent_material} (PV {w.production_version}) "
+                  f"mass balance {w.total_ratio:.2f} stays implausible after reclassification")
+
+    def _check_master_consistency(self):
+        """Flag transactional references to materials the master does not
+        (actively) know.
+
+        This is the June-2026 failure class: a component appears in the BOM
+        extract while its master record is missing or deactivated, and every
+        downstream number silently degrades (no product family, no price, no
+        safety stock). Detection only — nothing is mutated; the warnings ride
+        along to the UI next to the UoM guard.
+        """
+        if not self.materials:
+            return
+        refs: Dict[str, set] = {}
+
+        def ref(material, where):
+            m = str(material).strip()
+            if m and m.lower() != 'nan':
+                refs.setdefault(m, set()).add(where)
+
+        # Only BOM and forecast references create planning numbers; the stock
+        # sheet is a full SAP dump (spares, consignment, packaging variants)
+        # that legitimately exceeds the planning master — judging it would
+        # bury the real signal in hundreds of stock-only rows.
+        for b in self.bom:
+            ref(b.parent_material, 'BOM')
+            ref(b.component_material, 'BOM')
+        for m in self.forecasts:
+            ref(m, 'forecast')
+
+        self.master_consistency_warnings = []
+        for m, wheres in sorted(refs.items()):
+            mat = self.materials.get(m)
+            if mat is None:
+                issue = 'missing'
+            elif not mat.is_active:
+                issue = 'inactive'
+            else:
+                continue
+            self.master_consistency_warnings.append({
+                'material': m,
+                'material_name': getattr(mat, 'name', '') if mat else '',
+                'issue': issue,
+                'referenced_in': sorted(wheres),
+            })
+        if self.master_consistency_warnings:
+            missing = sum(1 for w in self.master_consistency_warnings if w['issue'] == 'missing')
+            inactive = len(self.master_consistency_warnings) - missing
+            print(f"  [master] WARNING: {missing} material(s) referenced in transactional "
+                  f"data without master record, {inactive} deactivated but still referenced")
+
+    def _warn_if_double_converted(self, component: str):
+        """Warn when an applied override leaves doses below 0.1 g per ton.
+
+        That signals the source BOM was meanwhile fixed at the origin (SAP or
+        a hand-edited workbook) while the stored factor still applies — the
+        dose got converted twice and is now silently ~1000x too small.
+        """
+        ratios = [i.quantity_per for i in self.bom
+                  if i.component_material == component and i.quantity_per > 0]
+        if ratios and max(ratios) < 1e-4:
+            print(f"  [uom] WARNING: {component} ends up below 0.1 g/ton after conversion — "
+                  f"source data may already be converted; review the stored factor")
+            # Surfaced to the UI (config card + guard dialog): a console-only
+            # warning never reaches the planner who must act on it.
+            self.uom_double_warnings.append(component)
+
+    def _load_bom(self):
+        df = pd.read_excel(self.excel_file, sheet_name='BOM')
+        print(f"  BOM columns: {list(df.columns)}")
+        uom_col = self._find_bom_uom_column(df)
+        for _, row in df.iterrows():
+            parent = str(row.get('Material', '')).strip()
+            component = str(row.get('Component', '')).strip()
+            if not parent or not component or parent == 'nan' or component == 'nan':
+                continue
+            plant = str(row.get('Plant', '')).strip()
+            if self.config and self.config.site and plant and plant != self.config.site:
+                continue
+            qty = row.get('BILLOFMATERIALITEMQUANTITY', 0)
+            if pd.isna(qty) or qty == 0:
+                continue
+            header_qty = row.get('BOM Header Quantity in Base UoM', 1)
+            if pd.isna(header_qty) or header_qty == 0:
+                header_qty = 1
+            component_uom, uom_factor = self._component_uom_and_factor(row, uom_col)
+            qty_per = float(qty) / float(header_qty) * uom_factor
+            is_coproduct = row.get('Co-product', '') == 'X' or float(qty) < 0
+            self.bom.append(BOMItem(
+                plant=str(row.get('Plant', '')),
+                parent_material=parent, parent_name=str(row.get('Material Name', '')),
+                component_material=component, component_name=str(row.get('Component Description', '')),
+                quantity_per=qty_per, bom_header_quantity=float(header_qty),
+                is_coproduct=is_coproduct,
+                production_version=str(row.get('PV', '')) if pd.notna(row.get('PV')) else None,
+                component_uom=component_uom,
+                bill_of_material=str(row.get('Bill of Material', '')) if pd.notna(row.get('Bill of Material')) else None,
+                alternative_bom=str(row.get('Alternative BOM', '')) if pd.notna(row.get('Alternative BOM')) else None
+            ))
+        print(f"  BOM: {len(self.bom)} items")
+
+    def _load_machines(self):
+        df = pd.read_excel(self.excel_file, sheet_name='OEE + Machine groups')
+        period_columns = []
+        for col in df.columns:
+            if isinstance(col, datetime):
+                ps = col.strftime('%Y-%m')
+                if ps in self.periods:
+                    period_columns.append((col, ps))
+        groups: Dict[str, List[str]] = {}
+        for _, row in df.iterrows():
+            mc = str(row.get('Machine code', '')).strip()
+            if not mc or mc == 'nan':
+                continue
+            avail = {}
+            for col, ps in period_columns:
+                val = row.get(col)
+                if not pd.notna(val):
+                    continue
+                raw_avail = float(val)
+                avail[ps] = raw_avail if raw_avail <= 2.0 else raw_avail / 100.0
+                if len(avail) == 1:   # first period for this machine
+                    print(f"  OEE avail sample ({mc}): raw={raw_avail} -> stored={avail.get(ps, raw_avail)}")
+            if self.periods:
+                first_avail = next(iter(avail.values()), 1.0)
+                last_avail = first_avail
+                for ps in self.periods:
+                    if ps in avail:
+                        last_avail = avail[ps]
+                    else:
+                        avail[ps] = last_avail
+            oee = float(row.get('OEE (%)', 0.8))
+            if oee > 1:
+                oee = oee / 100
+            mg = str(row.get('Machine group', '')) if pd.notna(row.get('Machine group')) else None
+            ss = ShiftSystem.THREE_SHIFT
+            if mc in self.config.unlimited_capacity_machine:
+                ss = ShiftSystem.UNLIMITED
+            mid = str(row.get('MachineID', mc))
+            self.machines[mc] = Machine(
+                machine_id=mid, machine_code=mc, name=str(row.get('Machine name', mc)),
+                oee=oee, machine_group=mg if mg != 'nan' else None,
+                availability_by_period=avail, shift_system=ss
+            )
+            if mg and mg != 'nan':
+                groups.setdefault(mg, []).append(mc)
+        self._extend_machine_availability_to_periods()
+        for gid, mcs in groups.items():
+            self.machine_groups[gid] = MachineGroup(group_id=gid, machine_codes=mcs, shift_system=ShiftSystem.THREE_SHIFT)
+        print(f"  Machines: {len(self.machines)}, Groups: {len(self.machine_groups)}")
+
+    def _extend_machine_availability_to_periods(self):
+        for machine in self.machines.values():
+            avail = dict(getattr(machine, 'availability_by_period', {}) or {})
+            if not self.periods:
+                machine.availability_by_period = avail
+                continue
+            known = sorted(avail.items())
+            if not known:
+                machine.availability_by_period = {ps: 1.0 for ps in self.periods}
+                continue
+            known_idx = 0
+            last_avail = known[0][1]
+            for ps in self.periods:
+                while known_idx < len(known) and known[known_idx][0] <= ps:
+                    last_avail = known[known_idx][1]
+                    known_idx += 1
+                if ps not in avail:
+                    avail[ps] = last_avail
+            machine.availability_by_period = avail
+
+    def _load_routing(self):
+        df = pd.read_excel(self.excel_file, sheet_name='Routing')
+        for _, row in df.iterrows():
+            mat = str(row.get('Material', '')).strip()
+            if not mat or mat == 'nan':
+                continue
+            wc = str(row.get('Work Center', '')).strip()
+            if not wc:
+                continue
+            plant = str(row.get('Plant', '')).strip()
+            if self.config and self.config.site and plant and plant != self.config.site:
+                continue
+            ri = RoutingItem(
+                plant=str(row.get('Plant', '')), material=mat,
+                material_description=str(row.get('Material Description', '')),
+                work_center=wc,
+                base_quantity=float(row.get('Base Quantity', 1)) if pd.notna(row.get('Base Quantity')) else 1,
+                standard_time=float(row.get('Standard Value 01', 0)) if pd.notna(row.get('Standard Value 01')) else 0,
+                production_version=str(row.get('PV', '')) if pd.notna(row.get('PV')) else None
+            )
+            self.routing.setdefault(mat, []).append(ri)
+        print(f"  Routing: {sum(len(v) for v in self.routing.values())} items")
+
+    @staticmethod
+    def _find_anchor(df_raw: pd.DataFrame):
+        """Zoek de cel met '@' — anker linksboven van de tabel.
+        Geeft (row_pos, col_pos) terug als integer positie-indices, of None als niet gevonden."""
+        for r_pos in range(len(df_raw)):
+            for c_pos in range(len(df_raw.columns)):
+                val = df_raw.iloc[r_pos, c_pos]
+                if str(val).strip() == '@':
+                    return (r_pos, c_pos)
+        return None
+
+    @staticmethod
+    def _find_header_row(df_raw: pd.DataFrame, keyword: str) -> Optional[int]:
+        """Zoek de eerste rij waarin een cel exact gelijk is aan keyword (trimmed, case-insensitief).
+        Exact match voorkomt false positives op data rijen die het woord toevallig bevatten."""
+        kw = keyword.strip().lower()
+        for r_pos in range(len(df_raw)):
+            for c_pos in range(len(df_raw.columns)):
+                if str(df_raw.iloc[r_pos, c_pos]).strip().lower() == kw:
+                    return r_pos
+        return None
+
+    def _load_forecasts(self):
+        df_raw = pd.read_excel(self.excel_file, sheet_name='Forecast sheet', header=None)
+        anchor = self._find_anchor(df_raw)
+        if anchor:
+            r, c = anchor
+            # @ is een markering: de rij erna bevat de echte headers, twee rijen erna de data
+            headers = [str(h).strip() for h in df_raw.iloc[r + 1, c:].tolist()]
+            df = df_raw.iloc[r + 2:, c:].copy()
+            df.columns = headers
+            df = df.reset_index(drop=True)
+        else:
+            df = pd.read_excel(self.excel_file, sheet_name='Forecast sheet')
+        period_columns = []
+        for col in df.columns:
+            cs = str(col).strip()
+            if '/' in cs and 'M' in cs:
+                try:
+                    parts = cs.replace(' ', '').split('/')
+                    ps = f"{parts[0]}-{parts[1].replace('M', '').zfill(2)}"
+                    period_columns.append((col, ps))
+                except Exception:
+                    pass
+        # Record first period in the Forecast sheet for positional anchoring in ForecastEngine
+        if period_columns:
+            self.forecast_first_period = period_columns[0][1]
+        unmatched = []
+        for _, row in df.iterrows():
+            mn = self._norm_material(row.get('Material number', ''))
+            if not mn or mn == 'nan':
+                continue
+            fd = {}
+            for col, ps in period_columns:
+                val = row.get(col)
+                # Store ALL values including zeros - Excel AVERAGE counts zeros, only ignores blanks
+                if pd.notna(val):
+                    try:
+                        fd[ps] = float(val)
+                    except (ValueError, TypeError):
+                        # Non-numeric (e.g. stray header row mistakenly in data) — skip
+                        pass
+            # Include material if it's in material master (even if all zeros for active ones)
+            mat = self.materials.get(mn)
+            if mat and not mat.is_active:
+                continue  # Always skip inactive materials
+            if mat is None:
+                # Stored anyway (unchanged behaviour), but a forecast that joins to
+                # no material is never planned — surface it instead of losing it quietly.
+                unmatched.append(mn)
+            if mat and fd is not None:
+                self.forecasts[mn] = fd if fd else {}
+            elif fd:
+                self.forecasts[mn] = fd
+        print(f"  Forecasts: {len(self.forecasts)} materials")
+        if unmatched:
+            print(f"  WARNING: {len(unmatched)} forecast row(s) match no material in the material "
+                  f"master — that demand is NOT planned: {unmatched[:5]}")
+
+    def _load_stock_levels(self):
+        df = pd.read_excel(self.excel_file, sheet_name='Stock level sheet')
+        for _, row in df.iterrows():
+            mat = str(row.get('Material', '')).strip()
+            if not mat or mat == 'nan':
+                continue
+            plant = str(row.get('Plant', '')).strip() if pd.notna(row.get('Plant')) else ''
+            if self.config and self.config.site and plant and plant != self.config.site:
+                continue
+            # VBA uses Unrestricted Stock only (not Total Stock which includes blocked)
+            total_qty = self._parse_sap_number(row.get('Unrestricted Stock'), 0, f"{mat} Unrestricted Stock")
+            total_value = self._parse_sap_number(row.get('Total Value'), 0, f"{mat} Total Value")
+            total_stock_qty = self._parse_sap_number(row.get('Total Stock'), 0, f"{mat} Total Stock")
+            # VBA ValueStartStockLevel uses column 17 = "Value of Unrestricted Stock"
+            value_unrestricted = self._parse_sap_number(row.get('Value of Unrestricted Stock'), 0,
+                                                       f"{mat} Value of Unrestricted Stock")
+            
+            self.stock_levels[mat] = self.stock_levels.get(mat, 0) + total_qty
+            
+            # Store both quantity and value for inventory valuation
+            if mat not in self.stock:
+                self.stock[mat] = {'Total Stock': 0, 'Total Value': 0, 'Value Unrestricted': 0}
+            self.stock[mat]['Total Stock'] += total_stock_qty
+            self.stock[mat]['Total Value'] += total_value
+            self.stock[mat]['Value Unrestricted'] += value_unrestricted
+            
+        print(f"  Stock levels: {len(self.stock_levels)}")
+        self._report_sap_number_warnings("Stock level sheet")
+
+    # ===== Extract-file loaders (multi-file upload mode) =====
+
+    def _load_bom_from_extract(self):
+        """Load BOM data from extract file (S_OP_GTB_BOM_Extract), sheet 'EXP_BOM'.
+
+        Column headers are identical to the 'BOM' tab in the xlsm.
+        Applies the same filtering and transformation logic as _load_bom().
+        """
+        df = pd.read_excel(self.extract_files['bom'], sheet_name='EXP_BOM', header=0)
+        df['Material'] = df['Material'].astype(str)
+        df['Component'] = df['Component'].astype(str)
+        df['Bill of Material'] = df['Bill of Material'].astype(str).str.zfill(8)
+        print(f"  BOM (extract) columns: {list(df.columns)}")
+        uom_col = self._find_bom_uom_column(df)
+        for _, row in df.iterrows():
+            parent = str(row.get('Material', '')).strip()
+            component = str(row.get('Component', '')).strip()
+            if not parent or not component or parent == 'nan' or component == 'nan':
+                continue
+            plant = str(row.get('Plant', '')).strip()
+            if self.config and self.config.site and plant and plant != self.config.site:
+                continue
+            qty = row.get('BILLOFMATERIALITEMQUANTITY', 0)
+            if pd.isna(qty) or qty == 0:
+                continue
+            header_qty = row.get('BOM Header Quantity in Base UoM', 1)
+            if pd.isna(header_qty) or header_qty == 0:
+                header_qty = 1
+            component_uom, uom_factor = self._component_uom_and_factor(row, uom_col)
+            qty_per = float(qty) / float(header_qty) * uom_factor
+            is_coproduct = row.get('Co-product', '') == 'X' or float(qty) < 0
+            self.bom.append(BOMItem(
+                plant=str(row.get('Plant', '')),
+                parent_material=parent, parent_name=str(row.get('Material Name', '')),
+                component_material=component, component_name=str(row.get('Component Description', '')),
+                quantity_per=qty_per, bom_header_quantity=float(header_qty),
+                is_coproduct=is_coproduct,
+                production_version=str(row.get('PV', '')) if pd.notna(row.get('PV')) else None,
+                component_uom=component_uom,
+                bill_of_material=str(row.get('Bill of Material', '')) if pd.notna(row.get('Bill of Material')) else None,
+                alternative_bom=str(row.get('Alternative BOM', '')) if pd.notna(row.get('Alternative BOM')) else None
+            ))
+        print(f"  BOM (extract): {len(self.bom)} items")
+
+    def _load_routing_from_extract(self):
+        """Load routing data from extract file (S_OP_GTB_ROUTING_Extract), sheet 'EXP_ROUTING'.
+
+        Column headers are identical to the 'Routing' tab in the xlsm.
+        Applies the same filtering and transformation logic as _load_routing().
+        """
+        df = pd.read_excel(self.extract_files['routing'], sheet_name='EXP_ROUTING', header=0)
+        df['Material'] = df['Material'].astype(str)
+        for _, row in df.iterrows():
+            mat = str(row.get('Material', '')).strip()
+            if not mat or mat == 'nan':
+                continue
+            wc = str(row.get('Work Center', '')).strip()
+            if not wc:
+                continue
+            plant = str(row.get('Plant', '')).strip()
+            if self.config and self.config.site and plant and plant != self.config.site:
+                continue
+            ri = RoutingItem(
+                plant=str(row.get('Plant', '')), material=mat,
+                material_description=str(row.get('Material Description', '')),
+                work_center=wc,
+                base_quantity=float(row.get('Base Quantity', 1)) if pd.notna(row.get('Base Quantity')) else 1,
+                standard_time=float(row.get('Standard Value 01', 0)) if pd.notna(row.get('Standard Value 01')) else 0,
+                production_version=str(row.get('PV', '')) if pd.notna(row.get('PV')) else None
+            )
+            self.routing.setdefault(mat, []).append(ri)
+        print(f"  Routing (extract): {sum(len(v) for v in self.routing.values())} items")
+
+    def _load_stock_from_extract(self):
+        """Load stock data from extract file (S_OP_Stock_Extract), sheet 'SAPUI5 Export'.
+
+        Column headers are identical to the 'Stock level sheet' tab in the xlsm.
+        Applies the same filtering and transformation logic as _load_stock_levels().
+        """
+        df = pd.read_excel(self.extract_files['stock'], sheet_name='SAPUI5 Export', header=0)
+        df['Material'] = df['Material'].astype(str)
+        for _, row in df.iterrows():
+            mat = str(row.get('Material', '')).strip()
+            if not mat or mat == 'nan':
+                continue
+            plant = str(row.get('Plant', '')).strip() if pd.notna(row.get('Plant')) else ''
+            if self.config and self.config.site and plant and plant != self.config.site:
+                continue
+            total_qty = self._parse_sap_number(row.get('Unrestricted Stock'), 0, f"{mat} Unrestricted Stock")
+            total_value = self._parse_sap_number(row.get('Total Value'), 0, f"{mat} Total Value")
+            total_stock_qty = self._parse_sap_number(row.get('Total Stock'), 0, f"{mat} Total Stock")
+            value_unrestricted = self._parse_sap_number(row.get('Value of Unrestricted Stock'), 0,
+                                                       f"{mat} Value of Unrestricted Stock")
+
+            self.stock_levels[mat] = self.stock_levels.get(mat, 0) + total_qty
+
+            if mat not in self.stock:
+                self.stock[mat] = {'Total Stock': 0, 'Total Value': 0, 'Value Unrestricted': 0}
+            self.stock[mat]['Total Stock'] += total_stock_qty
+            self.stock[mat]['Total Value'] += total_value
+            self.stock[mat]['Value Unrestricted'] += value_unrestricted
+
+        print(f"  Stock levels (extract): {len(self.stock_levels)}")
+        self._report_sap_number_warnings("SAPUI5 Export")
+
+    def _load_forecast_from_extract(self):
+        """Load forecast data from extract file (S_OP_MST_Ankersmit_Forecast_extract), sheet 'Blad1'.
+
+        Header is on row 5 (index 4). Column 'Product Number Name' contains
+        '<code> - <name>'; the material number is extracted as everything before
+        the first ' - '. Month columns follow the same 'YYYY/MM' + 'M' pattern
+        used by _load_forecasts().
+        """
+        df_raw = pd.read_excel(self.extract_files['forecast'], sheet_name='Blad1', header=None)
+        anchor = self._find_anchor(df_raw)
+        if anchor:
+            r, c = anchor
+            # @ is een markering: de rij erna bevat de echte headers, twee rijen erna de data
+            headers = [str(h).strip() for h in df_raw.iloc[r + 1, c:].tolist()]
+            df = df_raw.iloc[r + 2:, c:].copy()
+            df.columns = headers
+            df = df.reset_index(drop=True)
+        else:
+            header_row = self._find_header_row(df_raw, 'Plant Name')
+            if header_row is None:
+                header_row = self._find_header_row(df_raw, 'Product Number Name')
+            if header_row is not None:
+                headers = [str(h).strip() for h in df_raw.iloc[header_row].tolist()]
+                df = df_raw.iloc[header_row + 1:].copy()
+                df.columns = headers
+                df = df.reset_index(drop=True)
+            else:
+                df = pd.read_excel(self.extract_files['forecast'], sheet_name='Blad1', header=4)
+        df.columns = [str(c).strip() for c in df.columns]
+        period_columns = []
+        for col in df.columns:
+            cs = str(col).strip()
+            if '/' in cs and 'M' in cs:
+                try:
+                    parts = cs.replace(' ', '').split('/')
+                    ps = f"{parts[0]}-{parts[1].replace('M', '').zfill(2)}"
+                    period_columns.append((col, ps))
+                except Exception:
+                    pass
+        if period_columns:
+            self.forecast_first_period = period_columns[0][1]
+        if not hasattr(self, 'forecast_actuals_months'):
+            self.forecast_actuals_months = len(period_columns)
+        for _, row in df.iterrows():
+            raw_name = str(row.get('Product Number Name', '')).strip()
+            if not raw_name or raw_name == 'nan':
+                continue
+            mn = raw_name.split(' - ')[0].strip()
+            if not mn:
+                continue
+            fd = {}
+            for col, ps in period_columns:
+                val = row.get(col)
+                if pd.notna(val):
+                    try:
+                        fd[ps] = float(val)
+                    except (ValueError, TypeError):
+                        pass
+            mat = self.materials.get(mn)
+            if mat and not mat.is_active:
+                continue
+            if mat and fd is not None:
+                self.forecasts[mn] = fd if fd else {}
+            elif fd:
+                self.forecasts[mn] = fd
+        print(f"  Forecasts (extract): {len(self.forecasts)} materials")
+
+    def _load_safety_stock(self):
+        df = pd.read_excel(self.excel_file, sheet_name='Safety stock')
+        print(f"  Safety stock columns: {list(df.columns)}")
+        for _, row in df.iterrows():
+            mn = str(row.get('Material number', '')).strip()
+            if not mn or mn == 'nan':
+                continue
+            # VBA: 'Moving average' column flags materials using CreateTargetStock_MovingAverage
+            _ma_raw = row.get('Moving average', row.get('Target stock method', 0))
+            try:
+                _use_ma = bool(int(float(_ma_raw))) if pd.notna(_ma_raw) else False
+            except (ValueError, TypeError):
+                _use_ma = False
+            # Excel column is misspelled as 'Final stafety stock' — try both spellings
+            _ss_val = row.get('Final stafety stock', row.get('Final safety stock', None))
+            self.safety_stock[mn] = SafetyStockConfig(
+                material_number=mn,
+                safety_stock=float(_ss_val) if pd.notna(_ss_val) else 0,
+                lot_size=float(row.get('Lot size', 0)) if pd.notna(row.get('Lot size')) else 0.0,
+                strategic_stock=float(row.get('Strategic stock', 0)) if pd.notna(row.get('Strategic stock')) else 0,
+                target_stock=float(row.get('Target stock', 0)) if pd.notna(row.get('Target stock')) else 0,
+                use_moving_average=_use_ma,
+            )
+        print(f"  Safety stock: {len(self.safety_stock)} configs")
+
+    def _load_purchase_sheet(self):
+        try:
+            df = pd.read_excel(self.excel_file, sheet_name='Purchase sheet', header=None)
+            for i in range(1, len(df)):
+                mn = str(df.iloc[i, 0]).strip()
+                if not mn or mn == 'nan' or mn == 'Material number':
+                    continue
+                lt = df.iloc[i, 3]
+                try:
+                    lt_val = int(float(lt)) if pd.notna(lt) else 1
+                except (ValueError, TypeError):
+                    lt_val = 1
+                self.purchase_lead_times[mn] = lt_val
+                self.purchase_sheet_materials.add(mn)
+                moq = df.iloc[i, 7]
+                try:
+                    moq_val = float(moq) if pd.notna(moq) and float(moq) > 0 else 1.0
+                except (ValueError, TypeError):
+                    moq_val = 1.0
+                self.purchase_moq[mn] = moq_val
+            print(f"  Purchase sheet: {len(self.purchase_lead_times)} lead times")
+        except Exception as e:
+            print(f"  Purchase sheet warning: {e}")
+
+    def get_purchase_moq(self, mat_num: str) -> float:
+        return self.purchase_moq.get(mat_num, 1.0)
+
+    def _load_purchase_actuals(self):
+        """Load actual PO quantities from Purchase sheet date columns (col 8+, row 1 headers)."""
+        try:
+            df = pd.read_excel(self.excel_file, sheet_name='Purchase sheet', header=None)
+            if len(df) < 2:
+                return
+            # Identify date columns in row 1 (index 1), starting from col 8
+            period_cols: List[tuple] = []  # (col_index, period_str)
+            for col_idx in range(8, df.shape[1]):
+                cell = df.iloc[1, col_idx]
+                if pd.isna(cell):
+                    continue
+                try:
+                    if isinstance(cell, datetime):
+                        dt = cell
+                    else:
+                        dt = pd.to_datetime(cell)
+                    ps = dt.strftime('%Y-%m')
+                    if ps in self.periods:
+                        period_cols.append((col_idx, ps))
+                except Exception:
+                    continue
+            if not period_cols:
+                return
+            # Read data rows (row 2+ = index 2+)
+            for i in range(2, len(df)):
+                mn = str(df.iloc[i, 0]).strip()
+                if not mn or mn == 'nan':
+                    continue
+                actuals: Dict[str, float] = {}
+                for col_idx, ps in period_cols:
+                    cell = df.iloc[i, col_idx]
+                    try:
+                        qty = float(cell) if pd.notna(cell) else 0.0
+                    except (ValueError, TypeError):
+                        qty = 0.0
+                    actuals[ps] = qty
+                if actuals:
+                    self.purchase_actuals[mn] = actuals
+            print(f"  Purchase actuals: {len(self.purchase_actuals)} materials, {len(period_cols)} periods")
+        except Exception as e:
+            print(f"  Purchase actuals warning: {e}")
+
+    def _calculate_bom_levels(self):
+        parent_to_children = defaultdict(set)
+        child_to_parents = defaultdict(set)
+        all_mats = set()
+        for b in self.bom:
+            # Include ALL BOM entries (including coproducts) for level calculation
+            # Coproducts are children too — they need a level to receive dependent demand
+            parent_to_children[b.parent_material].add(b.component_material)
+            child_to_parents[b.component_material].add(b.parent_material)
+            all_mats.add(b.parent_material)
+            all_mats.add(b.component_material)
+
+        roots = set()
+        for m in all_mats:
+            if m not in child_to_parents:
+                roots.add(m)
+        for m in self.forecasts:
+            if m in all_mats:
+                roots.add(m)
+
+        levels = {}
+        def assign(mat, level, visited):
+            if mat in visited:
+                return
+            visited.add(mat)
+            if mat not in levels or level > levels[mat]:
+                levels[mat] = level
+            # DETERMINISM FIX: sort children to guarantee stable traversal order
+            for c in sorted(parent_to_children.get(mat, set())):
+                assign(c, level + 1, visited.copy())
+
+        # DETERMINISM FIX: sort roots for stable traversal order
+        for r in sorted(roots):
+            assign(r, 0, set())
+        # DETERMINISM FIX: sort all_mats for stable fallback order
+        for m in sorted(all_mats):
+            if m not in levels:
+                levels[m] = 0
+        self.bom_levels = levels
+
+    def _warn_on_bom_cycles(self):
+        """Detect BOM cycles in the workbook (BUGS.md M6) and warn loudly.
+
+        Detection only: existing level assignment and cascade numbers are
+        deliberately left untouched (projectregel — no silent numeric
+        changes). The UI/overlay layer uses ``bom_cycle_warnings`` to inform
+        users and to distinguish pre-existing cycles from overlay-introduced
+        ones (which are hard errors in modules/product_overlay.py).
+        """
+        from modules.product_overlay import find_bom_cycle
+        parent_to_children = defaultdict(set)
+        for b in self.bom:
+            parent_to_children[b.parent_material].add(b.component_material)
+        cycle = find_bom_cycle(parent_to_children)
+        if cycle:
+            self.bom_cycle_warnings.append(cycle)
+            print(f"  >> WAARSCHUWING: BOM-cyclus in werkboek: {' -> '.join(cycle)} "
+                  f"— afhankelijke vraag kan onvolledig doorrekenen.")
+
+    def get_materials_at_level(self, level):
+        # DETERMINISM FIX: sort to guarantee stable iteration across runs
+        return sorted(m for m, l in self.bom_levels.items() if l == level)
+
+    def get_max_bom_level(self):
+        return max(self.bom_levels.values()) if self.bom_levels else 0
+
+    def _load_avg_sales_price(self):
+        """Load average sales price data.
+        
+        VBA logic: For each material, SUM volume and ExWorksRevenue across ALL rows
+        where material AND site match, then price = totalRevenue / totalVolume.
+        """
+        sheet_name = 'Average sales price'
+        if sheet_name not in self.excel_file.sheet_names:
+            print(f"  Warning: '{sheet_name}' sheet not found")
+            return
+        
+        df = pd.read_excel(self.excel_file, sheet_name=sheet_name)
+        site = self.config.site if self.config else None
+        
+        # Accumulate volume and revenue per product
+        accum = {}  # product_id -> {volume, revenue, plant_code}
+        for _, row in df.iterrows():
+            product_id = str(row.get('ProductId', '')).strip()
+            plant_code = str(row.get('PlantCode', '')).strip() if pd.notna(row.get('PlantCode')) else ''
+            if not product_id or product_id == 'nan':
+                continue
+            if site and plant_code and plant_code != site:
+                continue
+            vol = float(row.get('Volume 2025', 0)) if pd.notna(row.get('Volume 2025')) else 0
+            rev = float(row.get('ExWorks Revenue', 0)) if pd.notna(row.get('ExWorks Revenue')) else 0
+            if product_id not in accum:
+                accum[product_id] = {'volume': 0, 'revenue': 0, 'plant_code': plant_code}
+            accum[product_id]['volume'] += vol
+            accum[product_id]['revenue'] += rev
+        
+        for product_id, data in accum.items():
+            if data['volume'] > 0:
+                self.sales_prices[product_id] = SalesPriceItem(
+                    plant_code=data['plant_code'],
+                    product_id=product_id,
+                    volume_2025=data['volume'],
+                    ex_works_revenue=data['revenue']
+                )
+        
+        print(f"  Loaded {len(self.sales_prices)} sales price items")
+
+    def _load_cost_raw_material(self):
+        """Load raw material costs, filtered by site."""
+        sheet_name = 'Cost raw material'
+        if sheet_name not in self.excel_file.sheet_names:
+            print(f"  Warning: '{sheet_name}' sheet not found")
+            return
+        
+        df = pd.read_excel(self.excel_file, sheet_name=sheet_name)
+        site = self.config.site if self.config else None
+        
+        for _, row in df.iterrows():
+            material = str(row.get('Product Code', '')).strip()
+            plant_code = str(row.get('Plant Code', '')).strip() if pd.notna(row.get('Plant Code')) else ''
+            if site and plant_code and plant_code != site:
+                continue
+            if material and pd.notna(row.get('Cost Per Unit')):
+                self.material_costs[material] = RawMaterialCost(
+                    plant_code=plant_code,
+                    product_code=material,
+                    product_name=str(row.get('Product Name', '')),
+                    cost_per_unit=float(row.get('Cost Per Unit', 0))
+                )
+        
+        print(f"  Loaded {len(self.material_costs)} raw material costs")
+
+    def _load_cost_machine_hour(self):
+        """Load machine hour costs (Fixed price for Activity Type 'Machine Variable').
+        
+        VBA logic: CostMHClmn = 7 (Fxd Prices in OCrcy), CostMHActType = 6 (Act. type short text),
+        matches where Act. type short text = 'Machine Variable' AND site matches.
+        Key = first 5 chars of Cost Center (e.g. 'PBA11' from 'PBA11-NLX1').
+        """
+        sheet_name = 'Cost machine hour'
+        if sheet_name not in self.excel_file.sheet_names:
+            print(f"  Warning: '{sheet_name}' sheet not found")
+            return
+        
+        df = pd.read_excel(self.excel_file, sheet_name=sheet_name)
+        
+        site = self.config.site if self.config else None
+        
+        for _, row in df.iterrows():
+            act_type_text = str(row.get('Act. type short text', '')).strip()
+            plant_code = str(row.get('Plant Code', '')).strip() if pd.notna(row.get('Plant Code')) else ''
+            
+            # VBA: CostMHActType checks "Machine Variable" string
+            if act_type_text == 'Machine Variable':
+                if site and plant_code and plant_code != site:
+                    continue
+                cost_center_full = str(row.get('Cost Center', '')).strip()
+                cost_center = cost_center_full[:5]  # First 5 chars (e.g. PBA11)
+                # VBA: CostMHClmn = 7 = "Fxd Prices in OCrcy"
+                fxd_price = float(row.get('Fxd Prices in OCrcy', 0)) if pd.notna(row.get('Fxd Prices in OCrcy')) else 0
+                if cost_center and fxd_price != 0:
+                    self.machine_costs[cost_center] = MachineCost(
+                        plant_code=plant_code,
+                        cost_center=cost_center,
+                        variable_cost_per_hour=fxd_price  # Actually fixed price per VBA
+                    )
+        
+        print(f"  Loaded {len(self.machine_costs)} machine costs")
+
+    def _load_valuation_params(self):
+        """Load valuation parameters for financial calculations."""
+        sheet_name = 'Valuation parameters'
+        if sheet_name not in self.excel_file.sheet_names:
+            print(f"  Warning: '{sheet_name}' sheet not found")
+            return
+        
+        df = pd.read_excel(self.excel_file, sheet_name=sheet_name)
+        
+        # Extract values by cost number
+        params = {}
+        for _, row in df.iterrows():
+            cost_num = row.get('Cost number')
+            value = row.get('Value')
+            if pd.notna(cost_num) and pd.notna(value):
+                params[int(cost_num)] = float(value)
+        
+        if len(params) < 8:
+            print(f"  Warning: Only {len(params)}/8 valuation parameters loaded")
+            return
+        
+        self.valuation_params = ValuationParameters(
+            direct_fte_cost_per_month=params.get(1, 0),
+            indirect_fte_cost_per_month=params.get(2, 0),
+            overhead_cost_per_month=params.get(3, 0),
+            sga_cost_per_month=params.get(4, 0),
+            depreciation_per_year=params.get(5, 0),
+            net_book_value=params.get(6, 0),
+            days_sales_outstanding=int(params.get(7, 0)),
+            days_payable_outstanding=int(params.get(8, 0))
+        )
+        
+        print(f"  Loaded valuation parameters")
+
+    # === Helper methods ===
+    def is_purchased_and_produced(self, mat_num):
+        return mat_num in self.purchased_and_produced
+
+    def get_purchase_fraction(self, mat_num):
+        """Config fraction (e.g. 0.2) = PRODUCTION fraction."""
+        return self.purchased_and_produced.get(mat_num, 0.0)
+
+    def get_production_ceiling(self, mat_num):
+        """BOM header qty = ceiling multiple for production plan."""
+        children = self.get_bom_for_parent(mat_num)
+        if children:
+            return children[0].bom_header_quantity
+        return 1.0
+
+    def get_lead_time(self, mat_num):
+        if mat_num in self.purchase_lead_times:
+            return self.purchase_lead_times[mat_num]
+        return 1  # VBA IFERROR default: Purchase Plan aux formula returns 1 when material not in Purchase sheet
+
+    def get_bom_for_parent(self, parent):
+        return [b for b in self.bom if b.parent_material == parent and not b.is_coproduct]
+
+    def get_primary_routing(self, material):
+        r = self.routing.get(material, [])
+        return r[0] if r else None
+
+    def get_all_routings(self, material):
+        return self.routing.get(material, [])
