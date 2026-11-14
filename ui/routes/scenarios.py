@@ -8,6 +8,7 @@ from typing import Callable
 
 from flask import Blueprint, jsonify, request, send_file
 
+from ui.serializers import row_payload
 from modules.models import LineType
 
 # Line types whose pending edits live in sess['capacity_overrides'] —
@@ -207,11 +208,11 @@ def create_scenarios_blueprint(
             'value_results': value_snapshot,
             'pending_edits': pending_snapshot,
             'value_aux_overrides': json.loads(json.dumps(active_session.get('value_aux_overrides', {}))),
-            # VP en PAP uit de ENGINE waarvan hierboven de resultaten zijn
-            # vastgelegd, niet uit de globale spiegel: die loopt achter na het
-            # verwijderen van de actieve instantie en na upload+bereken, en
-            # dan bewaarde het scenario de VP/PAP van een ándere instantie
-            # (laden schreef ze vervolgens in deze engine; BUGS.md M14).
+            # VP and PAP from the ENGINE whose results are recorded above, not
+            # from the global mirror: the mirror lags after deleting the active
+            # instance and after upload+calculate, and the scenario then stored
+            # another instance's VP/PAP (loading wrote them into this engine;
+            # BUGS.md M14).
             'valuation_params': _scenario_valuation_params(current_engine, global_config),
             'purchased_and_produced': _scenario_pap(
                 current_engine, global_config, format_purchased_and_produced),
@@ -286,15 +287,15 @@ def create_scenarios_blueprint(
             global_config['purchased_and_produced'] = format_purchased_and_produced(pap_dict)
 
         results_dict = {
-            line_type: [row.to_dict() for row in rows]
+            line_type: [row_payload(row) for row in rows]
             for line_type, rows in current_engine.results.items()
         }
         value_results_dict = {
-            line_type: [row.to_dict() for row in rows]
+            line_type: [row_payload(row) for row in rows]
             for line_type, rows in current_engine.value_results.items()
         }
         consolidation = [
-            row.to_dict()
+            row_payload(row)
             for row in current_engine.value_results.get(LineType.CONSOLIDATION.value, [])
         ]
 
