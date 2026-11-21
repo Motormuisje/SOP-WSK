@@ -437,6 +437,95 @@
             border-color: rgba(239, 68, 68, 0.52);
             color: #fecaca;
         }
+        /* ===== UPLOAD CHECK (pop-up before an upload becomes an instance) ===== */
+        .uc-section { border-top: 1px solid rgba(148, 163, 184, 0.18); padding: 10px 0; }
+        .uc-section:first-child { border-top: none; padding-top: 0; }
+        .uc-title { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+            color: #94a3b8; margin-bottom: 4px; }
+        .uc-lead { font-size: 16px; font-weight: 600; color: #e2e8f0; }
+        .uc-note { font-size: 12px; color: #94a3b8; }
+        .uc-refusal { border: 1px solid rgba(239, 68, 68, 0.52); background: rgba(239, 68, 68, 0.10);
+            color: #fecaca; border-radius: 8px; padding: 8px 10px; font-size: 13px; margin-bottom: 8px; }
+        .uc-warning { border: 1px solid rgba(234, 179, 8, 0.45); background: rgba(234, 179, 8, 0.08);
+            color: #fde68a; border-radius: 8px; padding: 6px 10px; font-size: 12px; margin-top: 6px; }
+        .uc-table { border-collapse: collapse; font-size: 12px; }
+        .uc-table th, .uc-table td { padding: 3px 12px 3px 0; text-align: right; white-space: nowrap; }
+        .uc-table th:first-child, .uc-table td:first-child { text-align: left; color: #94a3b8; }
+        .uc-table th { color: #94a3b8; font-weight: 600; border-bottom: 1px solid rgba(148, 163, 184, 0.25); }
+        .uc-missing { color: #fca5a5; }
+        .uc-input { background: #1e293b; border: 1px solid #475569; border-radius: 6px; color: #e2e8f0;
+            padding: 3px 8px; font-size: 13px; }
+        /* The forecast sheet as in Excel, with the reading over it. Sticky cells
+           need an opaque background, or what scrolls under them shows through. */
+        .uc-legend { margin-top: 6px; }
+        .uc-chip { display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 11px; margin: 2px 6px 2px 0;
+            color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.25); }
+        .uc-k-planned { background: rgba(34, 197, 94, 0.28); }
+        .uc-k-unknown { background: rgba(239, 68, 68, 0.22); }
+        .uc-k-inactive { background: rgba(234, 179, 8, 0.22); }
+        .uc-k-skip { color: #94a3b8; text-decoration: line-through; }
+        .uc-k-header { background: rgba(148, 163, 184, 0.28); font-weight: 600; }
+        .uc-k-plan { color: #bbf7d0; }
+        .uc-k-bad { box-shadow: inset 0 0 0 2px rgba(239, 68, 68, 0.85); }
+        .uc-sheet-wrap { overflow: auto; max-height: 48vh; margin-top: 6px; border: 1px solid rgba(148, 163, 184, 0.25);
+            border-radius: 6px 6px 0 0; background: #0f172a; }
+        .uc-grid { border-collapse: separate; border-spacing: 0; font-size: 11px; font-variant-numeric: tabular-nums; }
+        .uc-grid th, .uc-grid td { padding: 1px 6px; border-right: 1px solid rgba(148, 163, 184, 0.12);
+            border-bottom: 1px solid rgba(148, 163, 184, 0.12); white-space: nowrap; max-width: 280px;
+            overflow: hidden; text-overflow: ellipsis; text-align: right; color: #cbd5e1; }
+        .uc-grid td.uc-txt { text-align: left; }
+        .uc-grid thead th { position: sticky; top: 0; z-index: 2; background: #1e293b !important; color: #94a3b8;
+            font-weight: 600; text-align: center; height: 20px; box-sizing: border-box; }
+        .uc-grid thead tr.uc-g-meaning th { top: 20px; font-weight: 500; font-size: 10px; }
+        .uc-grid thead th.uc-c-plan { color: #bbf7d0; }
+        .uc-grid thead th.uc-c-unread { color: #475569; }
+        .uc-grid tfoot td { position: sticky; bottom: 0; z-index: 2; background: #1e293b !important; color: #bbf7d0;
+            font-weight: 600; }
+        .uc-grid .uc-g-rownum { position: sticky; left: 0; z-index: 1; background: #1e293b !important; color: #64748b;
+            text-align: right; min-width: 46px; max-width: 46px; box-sizing: border-box;
+            text-decoration: none !important; }
+        .uc-grid .uc-g-role { position: sticky; left: 46px; z-index: 1; background: #0f172a !important; color: #94a3b8;
+            text-align: left; font-size: 10px; min-width: 112px; max-width: 112px; box-sizing: border-box;
+            text-decoration: none !important; }
+        .uc-grid thead .uc-g-rownum, .uc-grid thead .uc-g-role,
+        .uc-grid tfoot .uc-g-rownum, .uc-grid tfoot .uc-g-role { z-index: 3; }
+        .uc-grid td.uc-c-material { text-align: left; font-weight: 600; color: #e2e8f0; }
+        .uc-grid td.uc-c-unread { opacity: 0.4; }
+        .uc-grid tr.uc-r-header td { background: rgba(148, 163, 184, 0.24); color: #f1f5f9; font-weight: 600; }
+        .uc-grid tr.uc-r-planned td { background: rgba(34, 197, 94, 0.07); }
+        .uc-grid tr.uc-r-planned td.uc-c-plan { background: rgba(34, 197, 94, 0.26); color: #f0fdf4; }
+        .uc-grid tr.uc-r-planned td.uc-g-role { color: #86efac; }
+        .uc-grid tr.uc-r-unknown td { background: rgba(239, 68, 68, 0.13); }
+        .uc-grid tr.uc-r-unknown td.uc-g-role, .uc-grid tr.uc-r-orphan td.uc-g-role { color: #fca5a5; }
+        .uc-grid tr.uc-r-inactive td { background: rgba(234, 179, 8, 0.13); }
+        .uc-grid tr.uc-r-inactive td.uc-g-role { color: #fde68a; }
+        .uc-grid tr.uc-r-orphan td { background: rgba(239, 68, 68, 0.22); }
+        .uc-grid tr.uc-r-skip td, .uc-grid tr.uc-r-above td { color: #64748b; }
+        .uc-grid tr.uc-r-skip td { text-decoration: line-through; }
+        .uc-grid tr.uc-r-hidden td.uc-g-rownum { font-style: italic; }
+        .uc-grid td.uc-m-bad { box-shadow: inset 0 0 0 2px rgba(239, 68, 68, 0.85); }
+        .uc-grid td.uc-m-negative { box-shadow: inset 0 0 0 2px rgba(234, 179, 8, 0.85); }
+        .uc-grid td.uc-v-error { color: #fca5a5; }
+        .uc-grid tbody tr:hover td { filter: brightness(1.3); }
+        .uc-cell-info { min-height: 18px; margin-top: 4px; color: #cbd5e1; }
+        .uc-tabs { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
+        .uc-tab { font-size: 11px; padding: 2px 10px; border: 1px solid rgba(148, 163, 184, 0.3); border-top: none;
+            border-radius: 0 0 6px 6px; background: #1e293b; color: #94a3b8; cursor: pointer; }
+        .uc-tab.uc-tab-on { background: #0f172a; color: #e2e8f0; font-weight: 600; }
+        .uc-tab-read { margin-left: 10px; font-size: 11px; padding: 2px 10px; border-radius: 6px;
+            border: 1px solid rgba(148, 163, 184, 0.45); background: #334155; color: #e2e8f0; cursor: pointer; }
+        .uc-tab-read:disabled { opacity: 0.5; cursor: default; }
+        .uc-file-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
+        .uc-file-tab { font-size: 12px; padding: 3px 12px; border: 1px solid rgba(148, 163, 184, 0.3); border-bottom: none;
+            border-radius: 6px 6px 0 0; background: #1e293b; color: #94a3b8; cursor: pointer; }
+        .uc-file-tab.uc-tab-on { background: #0f172a; color: #e2e8f0; font-weight: 600; }
+        .uc-badge { display: inline-block; min-width: 16px; padding: 0 5px; border-radius: 8px; font-size: 10px;
+            text-align: center; background: rgba(234, 179, 8, 0.25); color: #fde68a; }
+        .uc-k-stock { background: rgba(148, 163, 184, 0.16); }
+        .uc-grid tr.uc-r-stock td { background: rgba(148, 163, 184, 0.06); color: #94a3b8; }
+        .uc-grid thead th.uc-c-used { color: #cbd5e1; }
+        .uc-decision { margin-top: 6px; font-size: 13px; color: #e2e8f0; }
+        .uc-add { display: inline-block; margin: 2px 12px 2px 0; }
         /* ===== CONFIG INFO TOOLTIP ===== */
         .cfg-info { display:inline-flex; align-items:center; justify-content:center;
             width:14px; height:14px; border-radius:50%; background:rgba(249,115,22,0.25);
@@ -1777,6 +1866,25 @@
       </div>
     </div>
 
+    <!-- Upload check: what was read from the four extracts, shown before the
+         upload becomes an instance. Nothing is stored until the planner
+         approves. No click-outside-to-close: this is a decision, and a stray
+         click must not look like one. -->
+    <div id="uploadCheckModal" style="display:none;position:fixed;inset:0;z-index:9250;background:rgba(2,6,23,0.82);align-items:center;justify-content:center;padding:24px">
+        <div id="uploadCheckDialog" class="card rounded-xl" role="dialog" aria-modal="true" aria-labelledby="uploadCheckTitle" tabindex="-1" style="width:min(1500px,97vw);max-height:95vh;display:flex;flex-direction:column;padding:16px 18px;overflow:hidden;outline:none">
+            <div class="flex items-center justify-between mb-1">
+                <h3 id="uploadCheckTitle" class="font-semibold text-base">Controle van de upload</h3>
+                <button type="button" id="uploadCheckCancel" onclick="cancelUploadCheck()" class="px-3 py-1 text-sm bg-slate-600 hover:bg-slate-700 text-white rounded" title="Sluiten zonder iets op te slaan (Esc)">&#10005; Annuleren</button>
+            </div>
+            <div class="text-xs text-slate-500 mb-3">Er is nog niets opgeslagen. Controleer wat er gelezen is en druk daarna op Akkoord.</div>
+            <div id="uploadCheckBody" class="overflow-auto" style="flex:1"></div>
+            <div class="flex items-center justify-between mt-3" style="gap:12px">
+                <div id="uploadCheckHint" class="text-xs text-slate-500"></div>
+                <button type="button" id="uploadCheckOk" onclick="confirmUploadCheck()" class="btn-success px-4 py-1.5 text-sm text-white rounded font-semibold disabled:opacity-50" disabled>Akkoord, instantie aanmaken</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Chart zoom modal (Fase 1.1). display toggled in JS; no Tailwind .hidden
          because the inline flex layout would override it and keep the overlay
          capturing clicks across the whole page. -->
@@ -2910,6 +3018,40 @@ function _renderMasterConsistencyBanner() {
     banner.style.display = '';
 }
 
+// Forecast summary: what the forecast reader took in (materials, months,
+// volume, sheet and column). It sits in the file banner so the planner can
+// hold it against the workbook; the full sentence is the tooltip.
+function _showForecastSummary(summary) {
+    const el = document.getElementById('fileStats');
+    if (!el) return;
+    const base = (el.textContent || '').split(' | forecast: ')[0];
+    if (!summary || !summary.materials) { el.textContent = base; el.title = ''; return; }
+    el.textContent = `${base} | forecast: ${summary.materials} materialen, ${summary.first_period} t/m ${summary.last_period}`;
+    el.title = summary.text || '';
+}
+
+// One notice after an upload. The notice area shows a single message, so the
+// forecast summary and any warnings go into it together instead of being
+// replaced by the "active instance" line.
+function _announceUpload(data, note) {
+    const forecast = data.summary && data.summary.forecast;
+    const warnings = data.warnings || [];
+    const name = `Actieve instantie: ${data.custom_name || data.filename}`;
+    // `note`: one more sentence the planner must not miss (the upload was
+    // stored without the check beforehand).
+    const tail = note ? ` ${note}` : '';
+    if (forecast && forecast.text) log(forecast.text);
+    if (warnings.length) {
+        notify(`${name}. Let op: ${warnings.join(' · ')}${tail}`, 'warning', 15000);
+    } else if (forecast && forecast.text) {
+        notify(`${name}. ${forecast.text}${tail}`, note ? 'warning' : 'success', 12000);
+    } else if (note) {
+        notify(`${name}. ${note}`, 'warning', 9000);
+    } else {
+        notify(name, 'success');
+    }
+}
+
 // Banner: waar de loader op een standaardwaarde terugviel (sheet niet
 // leesbaar, lege OEE, onleesbaar getal). De cijfers zijn daardoor niet fout
 // maar rusten op een aanname die de planner moet kennen.
@@ -3175,6 +3317,7 @@ async function loadResults() {
     // gedeactiveerde materialen verwijst (de juni-2026-fout-klasse).
     state.masterConsistency = data.master_consistency || [];
     state.loadWarnings = data.load_warnings || [];
+    _showForecastSummary(data.forecast_summary || null);
     _syncCellEditsFromResults(state.results);
     // Pre-populate previousValues with pre-edit baseline so cascade highlights
     // are visible immediately after a session/instance (re)load.
@@ -9827,6 +9970,18 @@ function current_engine_loaded() {
 }
 
 document.addEventListener('keydown', function(e) {
+    // The upload check is a decision. While it is open Tab stays inside it,
+    // Escape cancels it, and no shortcut reaches the page underneath (undo
+    // would otherwise revert a plan edit behind the pop-up). The same holds
+    // while it is still at work: the pop-up closes before the page has taken
+    // the new instance in.
+    const uploadCheckModal = document.getElementById('uploadCheckModal');
+    const uploadCheckShown = !!uploadCheckModal && uploadCheckModal.style.display === 'flex';
+    if (uploadCheckShown || uploadCheck.busy) {
+        if (uploadCheckShown && e.key === 'Tab') uploadCheckKeepFocus(e);
+        else if (uploadCheckShown && e.key === 'Escape') { e.preventDefault(); cancelUploadCheck(); }
+        return;
+    }
     if (e.key === 'Escape') {
         const zoom = document.getElementById('chartZoomModal');
         if (zoom && zoom.style.display !== 'none' && zoom.style.display !== '') { e.preventDefault(); closeChartZoom(); return; }
@@ -12216,10 +12371,10 @@ function _appendPlanningSetupFormData(formData) {
 
 // Shared robust multipart POST with detailed error classification.
 // Returns { ok, data, error, missing, status, kind }.
-async function _robustUpload(url, formData, label) {
+async function _robustUpload(url, formData, label, signal) {
     let res;
     try {
-        res = await fetch(url, { method: 'POST', body: formData });
+        res = await fetch(url, { method: 'POST', body: formData, signal });
     } catch (err) {
         const name = (err && err.name) || '';
         let msg;
@@ -12249,11 +12404,11 @@ async function _robustUpload(url, formData, label) {
         const msg = (body && body.error)
             || (rawText && rawText.slice(0, 400))
             || `HTTP ${res.status} ${res.statusText || ''}`.trim();
-        return { ok: false, status: res.status, error: msg,
+        return { ok: false, status: res.status, error: msg, body,
                  missing: body && body.missing, kind: (body && body.error_kind) || 'http_error' };
     }
     if (body && body.error) {
-        return { ok: false, status: res.status, error: body.error,
+        return { ok: false, status: res.status, error: body.error, body,
                  missing: body.missing, kind: body.error_kind || 'app_error' };
     }
     if (!body) {
@@ -12298,6 +12453,7 @@ async function _doUpload(file) {
         document.getElementById('fileBanner').classList.remove('hidden');
         document.getElementById('fileName').textContent = data.custom_name || data.filename;
         document.getElementById('fileStats').textContent = `${data.summary.materials} materials | ${data.summary.bom_items} BOM | ${data.summary.machines} machines`;
+        _showForecastSummary(data.summary.forecast);
         document.getElementById('kpi-mat').textContent = data.summary.materials;
         document.getElementById('kpi-bom').textContent = data.summary.bom_items;
         document.getElementById('calcBtn').disabled = false;
@@ -12325,7 +12481,7 @@ async function _doUpload(file) {
         });
         _markAutoSaved();
         status('Click Calculate');
-        notify(`Actieve instantie: ${data.custom_name || data.filename}`, 'success');
+        _announceUpload(data);
         await loadSessions();
     } catch (err) {
         const msg = 'Onverwachte UI-fout na upload: ' + ((err && err.message) || err);
@@ -12530,8 +12686,1629 @@ function handleMultiDrop(e) {
     _applyGuessedMultiFiles(files);
 }
 
+// ===== UPLOAD CHECK =====
+// The four extracts are sent twice. First as a preview: the server reads them
+// the way an upload does, stores nothing and answers with a check (what was
+// read, where the plan starts, what is not planned, what it refuses). After
+// the planner's OK they are sent again with the digest of the check that was
+// on screen; the server stores the set only when what it reads then is what
+// was approved. Nothing is kept between the two: closing the pop-up leaves
+// everything as it was.
+const uploadCheck = {
+    open: false,
+    generation: 0,       // goes up when a pop-up opens or closes: answers for an earlier one are dropped
+    revision: 0,         // goes up when the inputs change: answers for earlier inputs are dropped
+    input: null,         // one snapshot of what is sent; preview and commit are both built from it
+    check: null,         // the check on screen, for the current inputs; null while there is none
+    busy: false,         // a preview or the commit is under way
+    acknowledged: false, // the planner ticked that months without a forecast are known
+    unsettled: '',       // the id of a commit that went out and of which it is not known what became of it
+    error: '',
+    onAccepted: null,
+    viewSheet: '',       // the sheet of the forecast workbook the planner is looking at ('' = the one read)
+    viewFile: 'forecast', // the file on screen: forecast, bom, routing or stock
+    sheetCache: {},      // the cells of an extract, fetched when its tab is opened: {grids} or {error}
+    sheetLoading: {},    // an extract whose cells are on their way
+    showSkipped: false,  // rows an extract loader skipped are shown too
+    decided: false,      // a decision on units or master data was taken (kept, whatever happens next)
+    // How long the page waits for an answer before it stops waiting. Far more
+    // than a healthy server needs; a silent one must not hold the pop-up.
+    uploadDeadlineMs: 10 * 60 * 1000,   // reading four workbooks
+    settleDeadlineMs: 30 * 1000,        // a question without files
+    fileProbeMs: 3 * 1000,              // reading one byte of a chosen file
+};
+
+// Commits whose pop-up was closed without knowing what became of them (the
+// server could not be asked). They are decided before the next commit of this
+// page goes out, so that none of them is stored after it.
+const _ucAbandoned = [];
+
+// The instance whose planning month, actuals and horizon stand in the fields
+// of the page (set by switchSession and by a finished upload).
+let _planningFieldsOwner = null;
+
+const _UC_MONTHS = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli',
+                    'augustus', 'september', 'oktober', 'november', 'december'];
+
+function _ucMonthName(period) {
+    const match = /^(\d{4})-(\d{2})$/.exec(String(period || ''));
+    if (!match) return String(period || '');
+    return `${_UC_MONTHS[Number(match[2]) - 1] || match[2]} ${match[1]}`;
+}
+
+function _ucNum(value) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return '';
+    return number.toLocaleString('nl-NL', { maximumFractionDigits: 0 });
+}
+
+function _ucCount(count, one, many) {
+    return `${_ucNum(count)} ${count === 1 ? one : many}`;
+}
+
+// The typed value of the planning month is remembered, so the pop-up can tell
+// a month the planner entered from one that was still on the page.
+document.addEventListener('input', event => {
+    if (event.target && event.target.id === 'planningMonth') {
+        event.target.dataset.typed = event.target.value;
+    }
+}, true);
+
+function _uploadCheckForm(input, extra) {
+    const formData = new FormData();
+    formData.append('bom_file', input.files.bom);
+    formData.append('routing_file', input.files.routing);
+    formData.append('stock_file', input.files.stock);
+    formData.append('forecast_file', input.files.forecast);
+    if (input.customName) formData.append('custom_name', input.customName);
+    if (input.planningMonth) formData.append('planning_month', input.planningMonth);
+    if (input.monthsActuals !== '') formData.append('months_actuals', input.monthsActuals);
+    if (input.monthsForecast !== '') formData.append('months_forecast', input.monthsForecast);
+    if (input.sheet) formData.append('forecast_sheet', input.sheet);
+    Object.entries(extra || {}).forEach(([key, value]) => formData.append(key, value));
+    return formData;
+}
+
+// Sends the four files. Given up after the deadline, which says nothing about
+// what the server did with them: a commit is asked after by its id.
+async function _uploadCheckSend(extra) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), uploadCheck.uploadDeadlineMs);
+    try {
+        return await _robustUpload('/api/upload', _uploadCheckForm(uploadCheck.input, extra),
+                                   'extract-bestanden', controller.signal);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// First preview of a set of files. A request the server cannot read at all (a
+// file in the wrong field, an unreadable workbook) is an upload error as it
+// always was; only a reading opens the pop-up.
+async function startUploadCheck(input, onAccepted) {
+    uploadCheck.generation += 1;
+    uploadCheck.revision += 1;
+    Object.assign(uploadCheck, { open: false, input, onAccepted, check: null, busy: true,
+                                 acknowledged: false, unsettled: '', error: '', viewSheet: '',
+                                 viewFile: 'forecast', decided: false, sheetCache: {}, sheetLoading: {},
+                                 showSkipped: false });
+    const generation = uploadCheck.generation;
+    setBusy(true, 'Bestanden controleren...');
+    status('Bestanden controleren...');
+    let result;
+    try {
+        result = await _uploadCheckSend({ preview: '1' });
+    } finally {
+        setBusy(false);
+        uploadCheck.busy = false;
+    }
+    if (generation !== uploadCheck.generation) return;
+    if (!result.ok) {
+        _showUploadError(result.error, result.missing);
+        status('Error');
+        notify(result.error, 'error', 5200);
+        log('Upload failed [' + (result.kind || '?') + ']: ' + result.error);
+        return;
+    }
+    if (!result.data.preview) {
+        if (result.data.success) {
+            // A server that does not know the preview has stored the upload
+            // already. Said in so many words: there was no check to approve.
+            const note = 'De controle vooraf is overgeslagen: de server kent die niet.';
+            log(note);
+            await onAccepted(result.data, note);
+            return;
+        }
+        throw new Error('onverwacht antwoord op de controle van de upload');
+    }
+    uploadCheck.check = result.data.preview;
+    uploadCheck.open = true;
+    document.getElementById('uploadCheckModal').style.display = 'flex';
+    renderUploadCheck();
+    // The keyboard goes into the pop-up: Enter must not press the upload
+    // button again, which is still focused underneath.
+    const dialog = document.getElementById('uploadCheckDialog');
+    if (dialog) dialog.focus();
+    status('Controleer de upload');
+    log('Upload gecontroleerd; wacht op akkoord.');
+}
+
+// Tab stays inside the pop-up while it is open (called from the page's keydown handler).
+function uploadCheckKeepFocus(event) {
+    const dialog = document.getElementById('uploadCheckDialog');
+    if (!dialog) return;
+    const stops = Array.from(dialog.querySelectorAll('button, input, select, summary'))
+        .filter(el => !el.disabled && el.offsetParent !== null);
+    if (!stops.length) { event.preventDefault(); dialog.focus(); return; }
+    const first = stops[0], last = stops[stops.length - 1];
+    const inside = dialog.contains(document.activeElement) && document.activeElement !== dialog;
+    if (!inside) { event.preventDefault(); (event.shiftKey ? last : first).focus(); return; }
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+}
+
+// The inputs changed in the pop-up (planning month, sheet): what is on screen
+// no longer belongs to them, so it goes and a new check is fetched.
+async function _recheckUpload() {
+    const generation = uploadCheck.generation;
+    const revision = ++uploadCheck.revision;
+    Object.assign(uploadCheck, { check: null, busy: true, acknowledged: false, error: '' });
+    let result;
+    try {
+        renderUploadCheck();
+        setBusy(true, 'Bestanden controleren...');
+        try {
+            result = await _uploadCheckSend({ preview: '1' });
+        } finally {
+            setBusy(false);
+        }
+    } catch (err) {
+        // Whatever goes wrong on the page itself must not leave the pop-up
+        // "busy": Cancel is ignored while it is.
+        result = { ok: false, error: 'Onverwachte fout bij het controleren: ' + ((err && err.message) || err) };
+    }
+    // Answered for a pop-up that is closed, or for inputs that changed again.
+    if (generation !== uploadCheck.generation || revision !== uploadCheck.revision) return;
+    uploadCheck.busy = false;
+    if (result.ok && result.data && result.data.preview) uploadCheck.check = result.data.preview;
+    else uploadCheck.error = result.ok ? 'Onverwacht antwoord van de server op de controle.' : result.error;
+    renderUploadCheck();
+    status(uploadCheck.check ? 'Controleer de upload' : 'Controle mislukt');
+}
+
+// While it is not known what became of a commit, the inputs stand still: the
+// check on screen is the one that commit may have stored. OK and Cancel both
+// ask the server first, and are the two ways on.
+function _uploadCheckFrozen() {
+    return uploadCheck.unsettled ? ' disabled' : '';
+}
+
+function uploadCheckMonthChanged(value) {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled) return;
+    const month = String(value || '').trim();
+    if (month === uploadCheck.input.planningMonth) return;
+    uploadCheck.input.planningMonth = month;
+    uploadCheck.input.monthSource = month ? 'chosen' : 'master';
+    _recheckUpload();
+}
+
+function uploadCheckSheetChanged(value) {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled) return;
+    if ((value || '') === uploadCheck.input.sheet) return;
+    uploadCheck.input.sheet = value || '';
+    _recheckUpload();
+}
+
+function uploadCheckAcknowledge(checked) {
+    uploadCheck.acknowledged = !!checked;
+    _renderUploadCheckFooter();
+}
+
+function _uploadCheckBlocker() {
+    const check = uploadCheck.check;
+    if (uploadCheck.busy) return 'Bezig...';
+    if (!check) return 'Er is geen controle om goed te keuren.';
+    if (!check.accepted) return 'Deze upload kan niet worden opgeslagen: zie de melding bovenaan.';
+    const openUnits = (check.uom && check.uom.open) || [];
+    if (openUnits.length) {
+        return `Beslis eerst over de eenheid van ${_ucCount(openUnits.length, 'component', 'componenten')} (bovenaan).`;
+    }
+    const uncovered = (check.planning && check.planning.uncovered) || [];
+    if (uncovered.length && !uploadCheck.acknowledged) {
+        return 'Vink eerst aan dat de maanden zonder forecast bekend zijn.';
+    }
+    return '';
+}
+
+function closeUploadCheck() {
+    uploadCheck.generation += 1;
+    uploadCheck.open = false;
+    uploadCheck.check = null;
+    const modal = document.getElementById('uploadCheckModal');
+    if (modal) modal.style.display = 'none';
+}
+
+function _uploadCheckCancelled() {
+    status('Upload geannuleerd');
+    notify('Upload geannuleerd. Er is niets opgeslagen.'
+        + (uploadCheck.decided ? ' Je beslissingen over eenheden en masterdata blijven bewaard.' : ''), 'info', 4200);
+    log('Upload geannuleerd in de controle; er is niets opgeslagen.');
+}
+
+// Not while a request is under way: closing during the commit would look like
+// a cancellation of something the server may be storing at that moment.
+async function cancelUploadCheck() {
+    if (!uploadCheck.open || uploadCheck.busy) return;
+    if (!uploadCheck.unsettled) {
+        closeUploadCheck();
+        _uploadCheckCancelled();
+        return;
+    }
+    // A commit went out and it is not known what became of it. The server is
+    // asked to decide, so that "cancelled" also means: not stored later on.
+    const generation = uploadCheck.generation;
+    uploadCheck.busy = true;
+    let settled = 'unknown';
+    try {
+        _renderUploadCheckFooter();
+        setBusy(true, 'Upload annuleren...');
+        try {
+            settled = await _uploadCheckSettle(uploadCheck.check, _UC_TOO_LATE);
+        } finally {
+            setBusy(false);
+        }
+    } catch (err) {
+        log('Onverwachte fout bij het annuleren: ' + ((err && err.message) || err));
+    } finally {
+        uploadCheck.busy = false;
+    }
+    // Stored: the page has dealt with the instance and the pop-up is closed.
+    if (settled === 'stored' || generation !== uploadCheck.generation) return;
+    closeUploadCheck();
+    if (settled === 'void') {
+        _uploadCheckCancelled();
+        return;
+    }
+    // Not known, and the pop-up is gone: the commit is kept to be decided
+    // before this page sends another one.
+    _ucAbandoned.push(uploadCheck.unsettled);
+    uploadCheck.unsettled = '';
+    const msg = 'Gesloten. Het is niet bekend of de upload is opgeslagen: kijk in de lijst met instanties.';
+    status('Upload: uitkomst onbekend');
+    notify(msg, 'warning', 9000);
+    log(msg);
+    loadSessions();
+}
+
+// True when the server itself answered this request with a refusal and a
+// reason (a 4xx with a body). It answers for this one request: what became
+// of the commit is the server's to say, when asked by its id.
+function _uploadCheckRefused(result) {
+    return !result.ok && !!result.body && result.status >= 400 && result.status < 500;
+}
+
+const _UC_NO_ANSWER = 'Er kwam geen bevestiging van de server.';
+const _UC_UNKNOWN = 'Het is niet bekend of de upload is opgeslagen, want de server antwoordt nu niet. '
+    + 'Druk opnieuw op Akkoord zodra hij weer bereikbaar is: een upload die al is opgeslagen wordt niet nog eens aangemaakt.';
+const _UC_RECOVERED = 'De upload is opgeslagen, maar de bevestiging van de server ging verloren.';
+const _UC_TOO_LATE = 'Annuleren kwam te laat: de upload was al opgeslagen. Verwijder de instantie in de lijst als ze niet nodig is.';
+
+// A POST without a body whose answer is read as JSON, both within `ms`: a
+// server that takes the connection and then stays silent must not hold the
+// pop-up for ever.
+async function _ucPostJson(url, ms) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    try {
+        const res = await fetch(url, { method: 'POST', signal: controller.signal });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return await res.json();
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// Decides the commits of earlier pop-ups that were closed without knowing
+// what became of them. Returns null when none is left, else what the pop-up
+// has to say; nothing is sent in that case.
+async function _uploadCheckSettleAbandoned() {
+    while (_ucAbandoned.length) {
+        let answer;
+        try {
+            answer = await _ucPostJson('/api/upload/commit/' + encodeURIComponent(_ucAbandoned[0]) + '/settle',
+                                       uploadCheck.settleDeadlineMs);
+            if (!answer || typeof answer.stored !== 'boolean') throw new Error('onleesbaar antwoord');
+        } catch (err) {
+            log('Navraag naar een eerdere upload mislukt: ' + ((err && err.message) || err));
+            return { message: 'De server antwoordt niet. Er is niets verstuurd; probeer het opnieuw.', kind: 'no_server' };
+        }
+        _ucAbandoned.shift();
+        if (answer.stored) {
+            // It was stored after all. The planner is about to store the same
+            // or another set: told first, and asked again.
+            const name = (answer.upload && (answer.upload.custom_name || answer.upload.filename)) || '';
+            await _ucRefreshSessionList();
+            return { message: `Een eerdere upload waarvan de uitkomst onbekend was, is toch opgeslagen als instantie '${name}' `
+                + '(zie de lijst). Er is nu niets verstuurd. Druk opnieuw op Akkoord als deze upload er ook bij moet, of annuleer.',
+                kind: 'earlier_stored' };
+        }
+    }
+    return null;
+}
+
+// The list of instances, fetched again so that it shows what the server
+// stored. Waited for at most as long as a question to the server: the list is
+// a courtesy and must not hold the pop-up.
+function _ucRefreshSessionList() {
+    const refreshed = Promise.resolve().then(loadSessions).catch(() => {});
+    const givenUp = new Promise(resolve => setTimeout(resolve, uploadCheck.settleDeadlineMs));
+    return Promise.race([refreshed, givenUp]);
+}
+
+// Whether the browser can still read a chosen file. Asked with a short wait:
+// it only refines a message and must not hold the pop-up (a file on a share
+// that has stopped answering never comes back).
+function _ucFileReadable(file) {
+    const read = file.slice(0, 1).arrayBuffer().then(() => true, () => false);
+    const givenUp = new Promise(resolve => setTimeout(() => resolve(true), uploadCheck.fileProbeMs));
+    return Promise.race([read, givenUp]);
+}
+
+// The id of one commit, given out by the server: only a commit under an id
+// the server has open stores anything. '' when it could not be had.
+async function _uploadCheckOpenCommit() {
+    try {
+        const body = await _ucPostJson('/api/upload/commit', uploadCheck.settleDeadlineMs);
+        if (!body || typeof body.commit_id !== 'string' || !body.commit_id) throw new Error('geen kenmerk in het antwoord');
+        return body.commit_id;
+    } catch (err) {
+        log('Geen kenmerk voor de bevestiging gekregen: ' + ((err && err.message) || err));
+        return '';
+    }
+}
+
+
+// The instance exists: the pop-up closes and the page shows it. Whatever goes
+// wrong on the page from here on is an error of the page, not of the upload.
+async function _uploadCheckStored(data, note) {
+    const done = uploadCheck.onAccepted;
+    uploadCheck.unsettled = '';
+    closeUploadCheck();
+    try {
+        await done(data, note);
+    } catch (err) {
+        const msg = 'Onverwachte UI-fout na multi-upload: ' + ((err && err.message) || err);
+        _showUploadError(msg); notify(msg, 'error', 5200); status('Error'); log(msg);
+    }
+}
+
+// Has the server decide for good about the commit that is unsettled.
+// 'stored': it made its instance, and the page has dealt with it (the pop-up
+// is closed). 'void': it made none and never will, for the server refuses a
+// request with that id that is still on its way. 'unknown': the server could
+// not be asked, and the commit stays unsettled.
+async function _uploadCheckSettle(check, note) {
+    let answer;
+    try {
+        answer = await _ucPostJson('/api/upload/commit/' + encodeURIComponent(uploadCheck.unsettled) + '/settle',
+                                   uploadCheck.settleDeadlineMs);
+        if (!answer || typeof answer.stored !== 'boolean') throw new Error('onleesbaar antwoord');
+        if (answer.stored && !(answer.upload && answer.upload.session_id && answer.upload.summary)) {
+            throw new Error('onvolledig antwoord');
+        }
+    } catch (err) {
+        log('Navraag naar de upload mislukt: ' + ((err && err.message) || err));
+        return 'unknown';
+    }
+    if (!answer.stored) {
+        uploadCheck.unsettled = '';
+        return 'void';
+    }
+    if (answer.active) {
+        // The warnings of the lost answer are those of the check that was approved.
+        // No warnings: the planner saw them all in the check and approved it.
+        await _uploadCheckStored(Object.assign({}, answer.upload, { warnings: [] }), note);
+        return 'stored';
+    }
+    // Stored, but another instance is the active one by now (another window).
+    // The page shows what the server works on, so this one is not put on
+    // screen as if it were; it is in the list.
+    uploadCheck.unsettled = '';
+    closeUploadCheck();
+    _resetMultiUploadInputs();
+    const msg = `${note} De instantie '${answer.upload.custom_name || answer.upload.filename || ''}' staat in de lijst; `
+        + 'een andere instantie is intussen de actieve.';
+    status('Upload opgeslagen');
+    notify(msg, 'warning', 12000);
+    log(msg);
+    await _ucRefreshSessionList();
+    return 'stored';
+}
+
+// One press of OK. Returns null when the instance exists (the pop-up is
+// closed and the page has dealt with it), else what the pop-up has to say:
+// { message, fresh, kind }, with the server's new check when it sent one.
+async function _uploadCheckCommit(check) {
+    if (uploadCheck.unsettled) {
+        // First what became of the earlier commit: it must not end up stored
+        // next to the one that is about to go out.
+        const earlier = await _uploadCheckSettle(check, _UC_RECOVERED);
+        if (earlier === 'stored') return null;
+        if (earlier === 'unknown') return { message: `${_UC_NO_ANSWER} ${_UC_UNKNOWN}`, kind: 'unknown' };
+    }
+    const abandoned = await _uploadCheckSettleAbandoned();
+    if (abandoned) return abandoned;
+    const id = await _uploadCheckOpenCommit();
+    if (!id) {
+        return { message: 'De server gaf geen kenmerk voor deze bevestiging. Er is niets verstuurd; probeer het opnieuw.',
+                 kind: 'no_id' };
+    }
+    // Unsettled from before the commit goes out until the server has said
+    // what became of it.
+    uploadCheck.unsettled = id;
+    const result = await _uploadCheckSend({ approved: check.digest, commit_id: id });
+    if (result.ok && result.data && result.data.success) {
+        await _uploadCheckStored(result.data, '');
+        return null;
+    }
+    // Anything else, a refusal included, and the server is asked to decide
+    // about the id: a refusal answers for one request, and a request can
+    // arrive twice.
+    const refused = _uploadCheckRefused(result);
+    const settled = await _uploadCheckSettle(check, _UC_RECOVERED);
+    if (settled === 'stored') return null;
+    if (settled === 'unknown') {
+        return { message: `${refused ? result.error : _UC_NO_ANSWER} ${_UC_UNKNOWN}`, kind: 'unknown' };
+    }
+    if (refused) return { message: result.error, fresh: result.body.preview || null, kind: result.kind };
+    // Not stored. A file that was changed or moved after it was chosen cannot
+    // be read again by the browser: then the request never left.
+    for (const file of Object.values(uploadCheck.input.files)) {
+        if (!(await _ucFileReadable(file))) {
+            return { message: `${_UC_NO_ANSWER} De upload is niet opgeslagen: het bestand ${file.name} is gewijzigd of `
+                + 'verplaatst sinds het is gekozen. Annuleer en kies de bestanden opnieuw.', kind: 'file_gone' };
+        }
+    }
+    return { message: `${_UC_NO_ANSWER} De upload is niet opgeslagen. Druk opnieuw op Akkoord om het nog eens te proberen.`,
+             kind: 'not_stored' };
+}
+
+async function confirmUploadCheck() {
+    if (!uploadCheck.open || _uploadCheckBlocker()) return;
+    const generation = uploadCheck.generation;
+    uploadCheck.busy = true;
+    let outcome;
+    try {
+        _renderUploadCheckFooter();
+        // Everything up to and including what the page does with the new
+        // instance happens while it is busy: nothing else can start in between.
+        setBusy(true, 'Instantie aanmaken...');
+        try {
+            outcome = await _uploadCheckCommit(uploadCheck.check);
+        } finally {
+            setBusy(false);
+        }
+    } catch (err) {
+        // An error of the page itself. A commit that went out is still
+        // unsettled then, and the pop-up says so.
+        outcome = { message: 'Onverwachte fout bij het opslaan: ' + ((err && err.message) || err) + '. '
+            + (uploadCheck.unsettled ? 'Het is niet bekend of de upload is opgeslagen.' : 'Er is niets opgeslagen.'),
+            kind: 'page' };
+    } finally {
+        uploadCheck.busy = false;
+    }
+    // Stored: the page has dealt with the instance and the pop-up is closed.
+    if (!outcome || generation !== uploadCheck.generation) return;
+    // When the server read something else than what was approved, its new
+    // check is shown and has to be approved in its own right.
+    if (outcome.fresh) {
+        uploadCheck.check = outcome.fresh;
+        uploadCheck.acknowledged = false;
+    }
+    uploadCheck.error = outcome.message || 'Onverwacht antwoord van de server.';
+    renderUploadCheck();
+    notify(uploadCheck.error, 'error', 6200);
+    log('Upload niet bevestigd [' + (outcome.kind || '?') + ']: ' + uploadCheck.error);
+}
+
+function _renderUploadCheckFooter() {
+    const blocker = _uploadCheckBlocker();
+    const ok = document.getElementById('uploadCheckOk');
+    const hint = document.getElementById('uploadCheckHint');
+    if (ok) ok.disabled = !!blocker;
+    if (hint) hint.textContent = blocker;
+}
+
+function _ucSheetChoice(check) {
+    const readable = (check.sheets || []).filter(sheet => sheet.table);
+    const read = check.forecast && check.forecast.summary && check.forecast.summary.sheet;
+    const chosen = check.forecast_sheet || '';
+    // Offered when there is something to choose: more than one sheet holds a
+    // table, or the reader refused and a sheet with a table exists.
+    if (readable.length < 2 && !(readable.length === 1 && !read)) return '';
+    const current = chosen || read || '';
+    // No sheet is shown as chosen unless it is one of the options: a choice
+    // that is no longer in the workbook must not look like the first option.
+    const listed = readable.some(sheet => sheet.name === current);
+    let options = listed ? '' : '<option value="" selected>- kies een blad -</option>';
+    readable.forEach(sheet => {
+        const label = `${sheet.name} (${_ucCount(sheet.materials, 'materiaal', 'materialen')}, `
+            + `${sheet.first_period} t/m ${sheet.last_period}${sheet.hidden ? ', verborgen' : ''})`;
+        options += `<option value="${escapeHtml(sheet.name)}"${sheet.name === current ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+    });
+    // Nothing read yet: the planner has to choose. Otherwise the selector
+    // shows that another sheet holds a table too, and which one was read.
+    const lead = listed ? 'Meer dan één blad bevat een forecasttabel. Gelezen blad:'
+        : 'Kies het blad met de forecast:';
+    return `<div class="uc-note" style="margin-top:6px">${lead} `
+        + `<select id="uploadCheckSheet" class="uc-input" onchange="uploadCheckSheetChanged(this.value)"${_uploadCheckFrozen()}>${options}</select></div>`;
+}
+
+function _ucPlanSection(check) {
+    const planning = check.planning;
+    if (!planning) return '';
+    const periods = planning.periods || [];
+    const source = uploadCheck.input.monthSource;
+    const origin = !planning.requested
+        ? 'Voorstel uit de masterdata; er was geen maand ingevuld.'
+        : (source === 'typed' ? 'Zelf ingevuld.'
+            : (source === 'chosen' ? 'Hier gekozen.'
+                : 'Stond al ingevuld op de pagina, bijvoorbeeld van de instantie die open stond.'));
+    let html = '<div class="uc-section"><div class="uc-title">Plan</div>';
+    html += `<div class="uc-lead" id="uploadCheckLead">Het plan begint in ${escapeHtml(_ucMonthName(planning.planning_month))}`
+        + (periods.length ? ` en loopt t/m ${escapeHtml(_ucMonthName(periods[periods.length - 1]))} (${_ucCount(periods.length, 'maand', 'maanden')}).` : '.')
+        + '</div>';
+    html += `<div class="uc-note" style="margin-top:6px">Planningsmaand: `
+        + `<input type="month" id="uploadCheckMonth" class="uc-input" value="${escapeHtml(planning.planning_month)}" onchange="uploadCheckMonthChanged(this.value)"${_uploadCheckFrozen()}> `
+        + `<span id="uploadCheckMonthOrigin">${escapeHtml(origin)}</span></div>`;
+    if (planning.requested && planning.master_planning_month !== planning.planning_month) {
+        html += `<div class="uc-note">De masterdata stelt ${escapeHtml(_ucMonthName(planning.master_planning_month))} voor.</div>`;
+    }
+    const summary = check.forecast && check.forecast.summary;
+    if (summary && summary.first_period) {
+        html += `<div class="uc-note">Het forecastbestand loopt van ${escapeHtml(_ucMonthName(summary.first_period))} t/m `
+            + `${escapeHtml(_ucMonthName(summary.last_period))}.</div>`;
+    }
+    if (!planning.aligned) {
+        html += '<div class="uc-warning">De forecast wordt op kolompositie gelezen (instelling in de masterdata): '
+            + 'een planningsmaand leest de kolom uit de regel "Leest kolom" hieronder, niet zijn eigen maand.</div>';
+    }
+    const uncovered = planning.uncovered || [];
+    if (uncovered.length) {
+        html += `<div class="uc-refusal" style="margin-top:8px">${_ucCount(uncovered.length, 'planningsmaand heeft', 'planningsmaanden hebben')} `
+            + `geen kolom in het forecastbestand (${escapeHtml(uncovered.slice(0, 8).join(', '))}${uncovered.length > 8 ? ' ...' : ''}). `
+            + 'Die maanden rekenen met forecast 0.'
+            + `<label style="display:block;margin-top:6px;cursor:pointer"><input type="checkbox" id="uploadCheckAck"${uploadCheck.acknowledged ? ' checked' : ''} `
+            + 'onchange="uploadCheckAcknowledge(this.checked)"> Dit is bekend; maak de instantie toch aan.</label></div>';
+    }
+    return html + '</div>';
+}
+
+function _ucMonthTable(check) {
+    const months = (check.forecast && check.forecast.months) || [];
+    if (!months.length) return '';
+    const shifted = months.some(month => month.source !== month.period);
+    const cell = (month, value) => month.in_file ? _ucNum(value) : '<span class="uc-missing">geen kolom</span>';
+    let html = '<div class="overflow-auto" style="margin-top:8px"><table class="uc-table" id="uploadCheckMonths"><thead><tr><th>Planningsmaand</th>'
+        + months.map(month => `<th>${escapeHtml(month.period)}</th>`).join('') + '</tr></thead><tbody>';
+    if (shifted) {
+        html += '<tr><td>Leest kolom</td>' + months.map(month => `<td>${escapeHtml(month.source)}</td>`).join('') + '</tr>';
+    }
+    html += '<tr><td>Som in het bestand</td>' + months.map(month => `<td>${cell(month, month.total_file)}</td>`).join('') + '</tr>';
+    html += '<tr><td>Waarvan gepland</td>' + months.map(month => `<td>${cell(month, month.total_planned)}</td>`).join('') + '</tr>';
+    return html + '</tbody></table></div>';
+}
+
+function _ucNotPlanned(forecast) {
+    const items = forecast.not_planned || [];
+    if (!items.length) return '';
+    const omitted = forecast.not_planned_omitted || { count: 0, volume_plan: 0 };
+    let html = `<details style="margin-top:8px"><summary class="uc-note" style="cursor:pointer">Niet gepland: `
+        + `${_ucCount(items.length + omitted.count, 'materiaal', 'materialen')} (toon de lijst)</summary>`
+        + '<table class="uc-table" id="uploadCheckNotPlanned" style="margin-top:4px"><thead><tr><th>Materiaal</th><th style="text-align:left">Naam</th>'
+        + '<th style="text-align:left">Reden</th><th>Volume in de planmaanden</th><th>Volume in het bestand</th></tr></thead><tbody>';
+    items.forEach(item => {
+        html += `<tr><td>${escapeHtml(item.code)}</td><td style="text-align:left">${escapeHtml(item.name || '')}</td>`
+            + `<td style="text-align:left">${item.reason === 'inactive' ? 'inactief in de masterdata' : 'niet in de masterdata'}</td>`
+            + `<td>${_ucNum(item.volume_plan)}</td><td>${_ucNum(item.volume_file)}</td></tr>`;
+    });
+    html += '</tbody></table>';
+    if (omitted.count) {
+        html += `<div class="uc-note">En nog ${_ucCount(omitted.count, 'materiaal', 'materialen')} `
+            + `(samen ${_ucNum(omitted.volume_plan)} in de planmaanden).</div>`;
+    }
+    return html + '</details>';
+}
+
+// ----- The forecast workbook as it is in Excel, with the reading over it -----
+// The server sends every sheet (check.view.grids) and, for the sheet the
+// forecast was read from, what the reader took every column, row and cell for
+// (check.view.reading). Nothing here decides anything anew: it draws that.
+
+const _UC_SHORT_MONTHS = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+
+function _ucShortMonth(period) {
+    const match = /^(\d{4})-(\d{2})$/.exec(String(period || ''));
+    return match ? `${_UC_SHORT_MONTHS[Number(match[2]) - 1] || match[2]} ${match[1].slice(2)}` : String(period || '');
+}
+
+// 'A' for column 0, 'AA' for column 26: as Excel names them.
+function _ucColumnName(col) {
+    let name = '';
+    for (let n = Number(col) + 1; n > 0; n = Math.floor((n - 1) / 26)) {
+        name = String.fromCharCode(65 + ((n - 1) % 26)) + name;
+    }
+    return name;
+}
+
+// A cell's value as Excel shows it, near enough: numbers in Dutch notation.
+// Six decimals: a BOM quantity of 0,001 ton (1 kg per ton) must not read as 0
+// in the very check that asks whether it was entered in kg or in ton.
+function _ucCellText(value, kind) {
+    if (kind === 'n') {
+        const number = Number(value);
+        return Number.isFinite(number) ? number.toLocaleString('nl-NL', { maximumFractionDigits: 6 }) : String(value);
+    }
+    if (kind === 'b') return value ? 'WAAR' : 'ONWAAR';
+    return String(value);
+}
+
+// What the reader took a row for: [label in the row's first column, class of the row].
+const _UC_ROW_ROLES = {
+    header: ['kopregel', 'uc-r-header'],
+    planned: ['gepland', 'uc-r-planned'],
+    unknown: ['niet in masterdata', 'uc-r-unknown'],
+    inactive: ['inactief', 'uc-r-inactive'],
+    overridden: ['dubbel', 'uc-r-skip'],
+    total: ['totaalregel', 'uc-r-skip'],
+    orphan: ['geen materiaal', 'uc-r-orphan'],
+    header_repeat: ['kopregel herhaald', 'uc-r-skip'],
+    other_header: ['andere tabel', 'uc-r-orphan'],
+    no_material: ['niet gelezen', 'uc-r-skip'],
+};
+const _UC_MARK_CLASS = { unreadable: 'uc-m-bad', uncached: 'uc-m-bad', negative: 'uc-m-negative' };
+
+// The reading and a grid, indexed for drawing and for describing a cell. Kept
+// on the objects themselves, not enumerable: a check is never sent back.
+function _ucIndexOf(reading) {
+    if (!reading) return null;
+    if (!reading._index) {
+        const index = { rows: new Map(), columns: new Map(), marks: new Map() };
+        (reading.rows || []).forEach(entry => index.rows.set(entry.row, entry));
+        (reading.columns || []).forEach(column => index.columns.set(column.col, column));
+        (reading.marks || []).forEach(([row, col, mark]) => index.marks.set(`${row}:${col}`, mark));
+        Object.defineProperty(reading, '_index', { value: index, enumerable: false });
+    }
+    return reading._index;
+}
+
+function _ucCellsOf(grid) {
+    if (!grid._cells) {
+        const cells = new Map((grid.rows || []).map(([row, list]) =>
+            [row, new Map(list.map(([col, value, kind]) => [col, [value, kind]]))]));
+        Object.defineProperty(grid, '_cells', { value: cells, enumerable: false });
+    }
+    return grid._cells;
+}
+
+// The files the check can show, in the order of their tabs.
+const _UC_FILES = [['forecast', 'Forecast'], ['bom', 'BOM'], ['routing', 'Routing'], ['stock', 'Stock']];
+
+// The file on screen: the forecast, or an extract the check carries a view of.
+function _ucShownFile(check) {
+    const file = uploadCheck.viewFile || 'forecast';
+    return file !== 'forecast' && check.extracts && check.extracts[file] ? file : 'forecast';
+}
+
+// A file's view: for an extract, with the cells fetched for its tab (the
+// check itself carries how it was read, not the cells).
+function _ucViewOf(check, file) {
+    if (file === 'forecast') return check.view;
+    const view = (check.extracts || {})[file];
+    if (!view || view.grids) return view;
+    const cached = uploadCheck.sheetCache[file];
+    return Object.assign({}, view, { grids: cached && cached.grids ? cached.grids : null });
+}
+
+// The reading belongs to this grid only when it was read from this sheet.
+function _ucReadingOf(check, grid) {
+    const view = _ucViewOf(check, _ucShownFile(check));
+    const reading = view && view.reading;
+    return reading && grid && reading.sheet === grid.name ? reading : null;
+}
+
+// The sheet on screen: the one the planner clicked, else the one that was
+// read, else (the forecast) the one chosen or the first that holds a table,
+// else the first.
+function _ucShownGrid(check) {
+    const file = _ucShownFile(check);
+    const view = _ucViewOf(check, file);
+    const grids = (view && view.grids) || [];
+    if (!grids.length) return null;
+    const reading = view.reading;
+    for (const name of [uploadCheck.viewSheet, reading && reading.sheet, file === 'forecast' ? check.forecast_sheet : '']) {
+        const grid = name ? grids.find(item => item.name === name) : null;
+        if (grid) return grid;
+    }
+    const withTable = file === 'forecast' ? (check.sheets || []).find(sheet => sheet.table) : null;
+    return (withTable && grids.find(item => item.name === withTable.name)) || grids[0];
+}
+
+function _ucColumnSpan(cols) {
+    const sorted = cols.slice().sort((a, b) => a - b);
+    if (!sorted.length) return '';
+    const contiguous = sorted.every((col, i) => i === 0 || col === sorted[i - 1] + 1);
+    if (sorted.length === 1) return `kolom ${_ucColumnName(sorted[0])}`;
+    if (contiguous) return `kolom ${_ucColumnName(sorted[0])} t/m ${_ucColumnName(sorted[sorted.length - 1])}`;
+    return 'kolom ' + sorted.map(_ucColumnName).join(', ');
+}
+
+function _ucPlanPhrase(column) {
+    const plan = column.plan || [];
+    return plan.length ? ` → planningsmaand ${plan.map(_ucMonthName).join(', ')}.` : ', buiten het plan.';
+}
+
+// The second heading of a column: what the reader took it for.
+function _ucColumnMeaning(reading, index, col) {
+    if (col === reading.material_column) return 'materiaal';
+    const column = index.columns.get(col);
+    if (!column) return '';
+    const plan = column.plan || [];
+    let text = escapeHtml(_ucShortMonth(column.period));
+    if (plan.length) {
+        const own = plan.length === 1 && plan[0] === column.period;
+        text += own ? ' &#9656;' : ` &#9656; ${escapeHtml(plan.map(_ucShortMonth).join(', '))}`;
+    }
+    if (column.repeated) text += ' (dubbel)';
+    return text;
+}
+
+// Under the columns the plan reads: the planned total of that planning month,
+// as the check computed it (not added up again here).
+function _ucGridFooter(check, index, lastCol) {
+    const bySource = new Map();
+    ((check.forecast && check.forecast.months) || []).forEach(month => {
+        if (!bySource.has(month.source)) bySource.set(month.source, month);
+    });
+    let html = '<tfoot><tr><td class="uc-g-rownum"></td><td class="uc-g-role">gepland (som)</td>';
+    for (let col = 0; col < lastCol; col++) {
+        const column = index.columns.get(col);
+        const month = column && !column.repeated && (column.plan || []).length ? bySource.get(column.period) : null;
+        html += `<td class="${month ? 'uc-c-plan' : ''}" data-c="${col}">${month && month.in_file ? _ucNum(month.total_planned) : ''}</td>`;
+    }
+    return html + '</tr></tfoot>';
+}
+
+function _ucGridHtml(check, grid) {
+    const reading = _ucReadingOf(check, grid);
+    const index = _ucIndexOf(reading);
+    const cells = _ucCellsOf(grid);
+    let lastCol = grid.last_col || 0;
+    let lastRow = grid.last_row || 0;
+    if (reading) {
+        lastCol = Math.max(lastCol, reading.material_column + 1, ...(reading.columns || []).map(column => column.col + 1));
+        lastRow = Math.max(lastRow, reading.header_row);
+    }
+    const classes = [];
+    for (let col = 0; col < lastCol; col++) {
+        if (!reading) classes.push('');
+        else if (col === reading.material_column) classes.push('uc-c-material');
+        else if (!index.columns.has(col)) classes.push('uc-c-unread');
+        else classes.push((index.columns.get(col).plan || []).length ? 'uc-c-plan' : 'uc-c-month');
+    }
+    let html = `<table class="uc-grid" id="uploadCheckGrid" data-sheet="${escapeHtml(grid.name)}"><thead><tr><th class="uc-g-rownum"></th>`;
+    if (reading) html += '<th class="uc-g-role">gelezen als</th>';
+    for (let col = 0; col < lastCol; col++) html += `<th class="${classes[col]}" data-c="${col}">${_ucColumnName(col)}</th>`;
+    html += '</tr>';
+    if (reading) {
+        html += '<tr class="uc-g-meaning"><th class="uc-g-rownum"></th><th class="uc-g-role"></th>';
+        for (let col = 0; col < lastCol; col++) {
+            html += `<th class="${classes[col]}" data-c="${col}">${_ucColumnMeaning(reading, index, col)}</th>`;
+        }
+        html += '</tr>';
+    }
+    html += '</thead><tbody>';
+    const hiddenRows = new Set(grid.hidden_rows || []);
+    for (let row = 1; row <= lastRow; row++) {
+        const entry = index ? index.rows.get(row) : null;
+        let [label, rowClass] = (entry && _UC_ROW_ROLES[entry.role]) || ['', ''];
+        if (!entry && reading && row < reading.header_row) rowClass = 'uc-r-above';
+        if (hiddenRows.has(row)) rowClass += ' uc-r-hidden';
+        const line = cells.get(row);
+        html += `<tr data-r="${row}" class="${rowClass}"><td class="uc-g-rownum">${row}</td>`;
+        if (reading) html += `<td class="uc-g-role">${escapeHtml(label)}</td>`;
+        for (let col = 0; col < lastCol; col++) {
+            const cell = line ? line.get(col) : null;
+            let cls = classes[col];
+            const mark = index ? _UC_MARK_CLASS[index.marks.get(`${row}:${col}`)] : '';
+            if (mark) cls += ` ${mark}`;
+            if (cell && cell[1] === 's') cls += ' uc-txt';
+            if (cell && cell[1] === 'e') cls += ' uc-v-error';
+            html += `<td class="${cls}" data-c="${col}">${cell ? escapeHtml(_ucCellText(cell[0], cell[1])) : ''}</td>`;
+        }
+        html += '</tr>';
+    }
+    html += '</tbody>';
+    if (reading && check.forecast) html += _ucGridFooter(check, index, lastCol);
+    return html + '</table>';
+}
+
+// What one cell of the sheet on screen was taken for, in words.
+function _ucDescribeCell(check, grid, row, col, inFooter) {
+    const reading = _ucReadingOf(check, grid);
+    const index = _ucIndexOf(reading);
+    const column = index ? index.columns.get(col) : null;
+    const name = _ucColumnName(col);
+    if (inFooter) {
+        return column && (column.plan || []).length
+            ? `De som van de geplande materialen in kolom ${name}: de forecast van planningsmaand ${(column.plan || []).map(_ucMonthName).join(', ')}.`
+            : '';
+    }
+    if (!row) {
+        if (!reading) return `Kolom ${name}.`;
+        if (col === reading.material_column) return `Kolom ${name}: het materiaal ('${reading.material_header}').`;
+        if (!column) return `Kolom ${name} wordt niet gelezen.`;
+        return `Kolom ${name}: ${_ucMonthName(column.period)}${_ucPlanPhrase(column)}`
+            + (column.repeated ? ' Dezelfde maand staat verder naar rechts nog eens; per regel telt de laatste kolom met een getal.' : '');
+    }
+    const line = _ucCellsOf(grid).get(row);
+    const cell = line ? line.get(col) : null;
+    const parts = [`Cel ${name}${row}: ${cell ? '“' + _ucCellText(cell[0], cell[1]) + '”' : 'leeg'}.`];
+    if (!reading) {
+        parts.push('Dit blad is niet als forecast gelezen.');
+        return parts.join(' ');
+    }
+    if (row === reading.header_row) {
+        parts.push(col === reading.material_column ? 'Kopregel: de titel van de materiaalkolom.'
+            : (column ? `Kopregel: ${_ucMonthName(column.period)}.` : 'Kopregel; deze kolom wordt niet gelezen.'));
+        return parts.join(' ');
+    }
+    const entry = index.rows.get(row);
+    if (!entry) {
+        parts.push(row < reading.header_row ? 'Boven de kopregel: niet gelezen.' : 'Lege rij.');
+        return parts.join(' ');
+    }
+    const fate = {
+        planned: 'Gaat het plan in.',
+        unknown: 'Niet in de masterdata: wordt niet gepland.',
+        inactive: 'Inactief in de masterdata: wordt niet gepland.',
+        overridden: `Dit materiaal staat ook in rij ${entry.by}; die regel telt.`,
+    }[entry.role];
+    if (fate) {
+        parts.push(`Materiaal ${entry.code}${entry.name ? ' ' + entry.name : ''}.`);
+        if (col !== reading.material_column) {
+            if (!column) {
+                parts.push('Deze kolom wordt niet gelezen.');
+            } else {
+                parts.push(`Kolom ${name}: ${_ucMonthName(column.period)}${_ucPlanPhrase(column)}`);
+                const mark = index.marks.get(`${row}:${col}`);
+                if (mark === 'unreadable') parts.push('Geen getal: als leeg gelezen.');
+                if (mark === 'uncached') parts.push('Formule zonder opgeslagen uitkomst: als leeg gelezen.');
+                if (mark === 'negative') parts.push('Negatief: zo ingelezen.');
+            }
+        }
+        parts.push(fate);
+        return parts.join(' ');
+    }
+    parts.push({
+        total: 'Totaalregel: overgeslagen.',
+        orphan: 'Volumes zonder materiaalnummer: niet gelezen.',
+        header_repeat: 'De kopregel nog eens: overgeslagen.',
+        other_header: 'De kopregel van een andere tabel.',
+    }[entry.role] || 'Geen materiaal en geen volumes: niet gelezen.');
+    return parts.join(' ');
+}
+
+// Hovering a cell says how it was read (the grid's onmouseover).
+function uploadCheckCellInfo(event) {
+    const info = document.getElementById('uploadCheckCellInfo');
+    const target = event && event.target && event.target.closest ? event.target.closest('[data-c]') : null;
+    if (!info || !target || !uploadCheck.check) return;
+    const grid = _ucShownGrid(uploadCheck.check);
+    if (!grid) return;
+    const tr = target.parentElement;
+    const row = tr && tr.dataset && tr.dataset.r ? Number(tr.dataset.r) : 0;
+    const file = _ucShownFile(uploadCheck.check);
+    if (file !== 'forecast') {
+        info.textContent = _ucDescribeExtractCell(file, _ucViewOf(uploadCheck.check, file), grid, row,
+                                                  Number(target.dataset.c));
+        return;
+    }
+    info.textContent = _ucDescribeCell(uploadCheck.check, grid, row, Number(target.dataset.c), !!target.closest('tfoot'));
+}
+
+function _ucLegendHtml(reading) {
+    if (!reading) return '';
+    return '<div class="uc-legend" id="uploadCheckLegend">'
+        + '<span class="uc-chip uc-k-planned">gepland</span>'
+        + '<span class="uc-chip uc-k-unknown">niet in de masterdata</span>'
+        + '<span class="uc-chip uc-k-inactive">inactief</span>'
+        + '<span class="uc-chip uc-k-skip">overgeslagen of niet gelezen</span>'
+        + '<span class="uc-chip uc-k-header">kopregel</span>'
+        + '<span class="uc-chip uc-k-plan">&#9656; kolom die het plan leest</span>'
+        + '<span class="uc-chip uc-k-bad">cel zonder getal</span></div>';
+}
+
+// The sheets as tabs, as in Excel. A sheet that holds a table but was not read
+// can be read instead, the same choice as the selector above.
+function _ucTabsHtml(check, shown) {
+    const grids = (check.view && check.view.grids) || [];
+    const reading = check.view && check.view.reading;
+    let html = '<div class="uc-tabs" id="uploadCheckTabs">';
+    grids.forEach(grid => {
+        const read = reading && reading.sheet === grid.name;
+        const note = read ? ' · gelezen' : (grid.hidden ? ' · verborgen' : '');
+        html += `<button type="button" class="uc-tab${grid === shown ? ' uc-tab-on' : ''}" data-sheet="${escapeHtml(grid.name)}" `
+            + `onclick="uploadCheckShowSheet(this.dataset.sheet)">${escapeHtml(grid.name + note)}</button>`;
+    });
+    const option = shown ? (check.sheets || []).find(sheet => sheet.name === shown.name) : null;
+    if (option && option.table && !(reading && reading.sheet === shown.name)) {
+        html += `<button type="button" class="uc-tab-read" id="uploadCheckReadSheet" data-sheet="${escapeHtml(shown.name)}" `
+            + `onclick="uploadCheckSheetChanged(this.dataset.sheet)"${_uploadCheckFrozen()}>Lees dit blad als forecast</button>`;
+    }
+    return html + '</div>';
+}
+
+function _ucSheetViewHtml(check) {
+    const file = _ucShownFile(check);
+    const tabs = _ucFileTabsHtml(check, file);
+    if (file !== 'forecast') return tabs + _ucExtractViewHtml(check, file);
+    const shown = _ucShownGrid(check);
+    if (!shown) return tabs;
+    const reading = _ucReadingOf(check, shown);
+    let html = tabs + _ucFileWarningsHtml(check, 'forecast') + _ucLegendHtml(reading);
+    html += `<div class="uc-sheet-wrap" id="uploadCheckSheetWrap" onmouseover="uploadCheckCellInfo(event)">${_ucGridHtml(check, shown)}</div>`;
+    if (shown.cut_rows || shown.cut_cols) {
+        html += '<div class="uc-note">Het blad is groter dan hier getoond; de lezing gaat over het hele blad.</div>';
+    }
+    html += `<div class="uc-note uc-cell-info" id="uploadCheckCellInfo">${reading
+        ? 'Ga met de muis over een cel om te zien hoe ze gelezen wordt.'
+        : 'Dit blad is niet als forecast gelezen.'}</div>`;
+    return html + _ucTabsHtml(check, shown);
+}
+
+// Another sheet looked at: only the sheet view is drawn again.
+function uploadCheckShowSheet(name) {
+    if (!uploadCheck.open || !uploadCheck.check) return;
+    uploadCheck.viewSheet = String(name || '');
+    const holder = document.getElementById('uploadCheckSheetView');
+    if (holder) holder.innerHTML = _ucSheetViewHtml(uploadCheck.check);
+}
+
+// Another file looked at (BOM, routing, stock; optional, the forecast comes first).
+function uploadCheckShowFile(file) {
+    if (!uploadCheck.open || !uploadCheck.check) return;
+    uploadCheck.viewFile = _UC_FILES.some(([name]) => name === file) ? file : 'forecast';
+    uploadCheck.viewSheet = '';
+    const holder = document.getElementById('uploadCheckSheetView');
+    if (holder) holder.innerHTML = _ucSheetViewHtml(uploadCheck.check);
+}
+
+// Warnings of the reading, shown with the file they are about.
+const _UC_FILE_SOURCES = { forecast: ['Forecast', 'Upload'], bom: ['BOM'], routing: [], stock: ['SAPUI5 Export'] };
+
+function _ucFileWarnings(check, file) {
+    const sources = _UC_FILE_SOURCES[file] || [];
+    return (check.warnings || []).filter(item => sources.includes(item.source));
+}
+
+function _ucFileWarningsHtml(check, file) {
+    return _ucFileWarnings(check, file)
+        .map(item => `<div class="uc-warning" data-uc-file-warning="${file}">${escapeHtml(item.message)}</div>`).join('');
+}
+
+// Whether a warning is shown with its file (else it is in the list of notices).
+function _ucShownWithFile(check, warning) {
+    // A forecast view only counts with its cells; an extract has a tab, where
+    // the warning stands above the sheet once opened (and the tab counts it).
+    return _UC_FILES.some(([file]) => (_UC_FILE_SOURCES[file] || []).includes(warning.source)
+        && (file === 'forecast' ? ((check.view || {}).grids || []).length > 0 : !!_ucViewOf(check, file)));
+}
+
+const _UC_COLUMN_LABELS = {
+    bom: { 'Material': 'recept', 'Component': 'component', 'Bill of Material': 'stuklijst', 'Plant': 'plant',
+           'BILLOFMATERIALITEMQUANTITY': 'hoeveelheid', 'BOM Header Quantity in Base UoM': 'per (kop)',
+           'Material Name': 'naam recept', 'Component Description': 'naam component', 'Co-product': 'co-product',
+           'PV': 'productieversie', 'Alternative BOM': 'alternatief', 'BOM Usage': 'verbruik' },
+    routing: { 'Material': 'materiaal', 'Work Center': 'werkplek', 'Plant': 'plant', 'Base Quantity': 'basis',
+               'Standard Value 01': 'tijd', 'Material Description': 'naam', 'PV': 'productieversie' },
+    stock: { 'Material': 'materiaal', 'Plant': 'plant', 'Unrestricted Stock': 'vrije voorraad', 'Total Value': 'waarde',
+             'Total Stock': 'totale voorraad', 'Value of Unrestricted Stock': 'waarde vrij' },
+};
+
+function _ucFactor(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number.toLocaleString('nl-NL', { maximumFractionDigits: 6 }) : String(value);
+}
+
+// What the loader took a row of an extract for: [label, class of the row].
+const _UC_SKIPPED = { other_plant: 'andere plant', no_material: 'geen materiaal', no_quantity: 'hoeveelheid 0',
+                      no_work_center: 'geen werkplek', other_bom: 'andere stuklijst' };
+
+function _ucExtractRole(file, entry) {
+    if (!entry) return ['', ''];
+    if (_UC_SKIPPED[entry.role]) return [_UC_SKIPPED[entry.role], 'uc-r-skip'];
+    if (file === 'bom') {
+        if (entry.uom === 'suspect') return ['eenheid?', 'uc-r-inactive'];
+        if (entry.uom_double) return ['dubbel omgerekend?', 'uc-r-unknown'];
+        if (entry.component_status === 'unknown') return ['component onbekend', 'uc-r-unknown'];
+        if (entry.parent_status === 'unknown') return ['recept onbekend', 'uc-r-unknown'];
+        if (entry.component_status === 'inactive' || entry.parent_status === 'inactive') return ['inactief', 'uc-r-inactive'];
+        return [entry.uom === 'converted' ? 'omgerekend' : 'gelezen', 'uc-r-planned'];
+    }
+    if (file === 'routing') return entry.machine_known ? ['gelezen', 'uc-r-planned'] : ['werkplek onbekend', 'uc-r-unknown'];
+    if (entry.material_status !== 'active') return ['alleen voorraad', 'uc-r-stock'];
+    return [entry.added_to ? 'opgeteld' : 'in de planning', 'uc-r-planned'];
+}
+
+// How many rows of a file ask for a look, and how many warnings it has.
+function _ucFileIssues(check, file) {
+    const view = _ucViewOf(check, file);
+    const reading = view && view.reading;
+    let count = _ucFileWarnings(check, file).length;
+    if (!reading) return count;
+    count += (reading.marks || []).length;
+    (reading.rows || []).forEach(entry => {
+        if (file === 'forecast') {
+            if (['unknown', 'inactive', 'orphan'].includes(entry.role)) count += 1;
+        } else if (['uc-r-unknown', 'uc-r-inactive'].includes(_ucExtractRole(file, entry)[1])) {
+            count += 1;
+        }
+    });
+    return count;
+}
+
+function _ucFileTabsHtml(check, shownFile) {
+    if (!check.extracts || !Object.keys(check.extracts).length) return '';
+    let html = '<div class="uc-file-tabs" id="uploadCheckFileTabs">';
+    _UC_FILES.forEach(([file, label]) => {
+        if (!_ucViewOf(check, file)) return;
+        const issues = _ucFileIssues(check, file);
+        html += `<button type="button" class="uc-file-tab${file === shownFile ? ' uc-tab-on' : ''}" data-file="${file}" `
+            + `onclick="uploadCheckShowFile(this.dataset.file)">${label}${issues ? ` <span class="uc-badge">${issues}</span>` : ''}</button>`;
+    });
+    return html + '</div>';
+}
+
+function _ucExtractLegendHtml(file, reading) {
+    if (!reading) return '';
+    let chips = '<span class="uc-chip uc-k-planned">gelezen</span>';
+    if (file === 'bom') {
+        chips += '<span class="uc-chip uc-k-unknown">niet in de masterdata</span>'
+            + '<span class="uc-chip uc-k-inactive">inactief of eenheid in twijfel</span>';
+    }
+    if (file === 'routing') chips += '<span class="uc-chip uc-k-unknown">werkplek niet in de masterdata</span>';
+    if (file === 'stock') chips += '<span class="uc-chip uc-k-stock">alleen voorraad</span><span class="uc-chip uc-k-bad">cel zonder getal</span>';
+    return `<div class="uc-legend" id="uploadCheckLegend">${chips}<span class="uc-chip uc-k-skip">overgeslagen</span>`
+        + '<span class="uc-chip uc-k-header">kopregel</span></div>';
+}
+
+// A sheet cell and a value the loader read from it (through pandas) are the
+// same text: '600000001' and 600000001 and '600000001.0' are one material.
+function _ucSameText(value, text) {
+    if (value === undefined || value === null) return false;
+    const norm = v => {
+        const shown = String(v).trim();
+        return /^-?\d+\.0$/.test(shown) ? shown.slice(0, -2) : shown;
+    };
+    return norm(value) === norm(text);
+}
+
+// Whether the loader's rows are the rows of this sheet: the header holds the
+// names pandas read and every row the material the loader read from it (the
+// same check as ui/upload_check.extract_reading; made here, because the cells
+// arrive when the tab is opened). Rows that would land elsewhere are not drawn.
+function _ucPlacedOn(reading, grid) {
+    if (reading.aligned === false) return false;
+    if (reading.aligned === true) return true;
+    if (reading._placedOn && reading._placedOn.grid === grid) return reading._placedOn.placed;
+    const cells = _ucCellsOf(grid);
+    const header = cells.get(reading.header_row) || new Map();
+    let placed = (reading.columns || []).every(column => {
+        const cell = header.get(column.col);
+        return !!cell && _ucSameText(cell[0], column.name);
+    });
+    const key = (reading.columns || []).find(column => column.name === reading.key_column);
+    if (placed && key) {
+        // A sheet longer than the window comes cut off: the rows below its
+        // last row were not sent and are not drawn, so they are not checked.
+        const lastSent = grid.cut_rows ? Number(grid.last_row) || 0 : Infinity;
+        placed = (reading.rows || []).every(entry => {
+            const value = entry[reading.key_field];
+            if (!value || entry.row > lastSent) return true;
+            const line = cells.get(entry.row);
+            const cell = line ? line.get(key.col) : null;
+            return !!cell && _ucSameText(cell[0], value);
+        });
+    }
+    Object.defineProperty(reading, '_placedOn', { value: { grid, placed }, enumerable: false, configurable: true });
+    return placed;
+}
+
+function _ucExtractGridHtml(file, view, grid) {
+    const reading = view.reading && view.reading.sheet === grid.name ? view.reading : null;
+    const placed = reading ? _ucPlacedOn(reading, grid) : false;
+    const index = placed ? _ucIndexOf(reading) : null;
+    const columns = reading ? new Map((reading.columns || []).map(column => [column.col, column])) : null;
+    // Rows the loader skipped (another plant, no material, ...) are mostly
+    // many and all alike: hidden unless the planner asks for them.
+    const hideSkipped = placed && !uploadCheck.showSkipped;
+    const cells = _ucCellsOf(grid);
+    const lastCol = grid.last_col || 0;
+    const lastRow = grid.last_row || 0;
+    const classes = [];
+    for (let col = 0; col < lastCol; col++) {
+        const column = columns ? columns.get(col) : null;
+        classes.push(!reading ? '' : (column && column.used ? 'uc-c-used' : 'uc-c-unread'));
+    }
+    let html = `<table class="uc-grid" id="uploadCheckGrid" data-sheet="${escapeHtml(grid.name)}" data-file="${file}"><thead><tr><th class="uc-g-rownum"></th>`;
+    if (reading) html += '<th class="uc-g-role">gelezen als</th>';
+    for (let col = 0; col < lastCol; col++) html += `<th class="${classes[col]}" data-c="${col}">${_ucColumnName(col)}</th>`;
+    html += '</tr>';
+    if (reading) {
+        html += '<tr class="uc-g-meaning"><th class="uc-g-rownum"></th><th class="uc-g-role"></th>';
+        for (let col = 0; col < lastCol; col++) {
+            const column = columns.get(col);
+            const label = column && column.used ? ((_UC_COLUMN_LABELS[file] || {})[column.name] || column.name) : '';
+            html += `<th class="${classes[col]}" data-c="${col}">${escapeHtml(label)}</th>`;
+        }
+        html += '</tr>';
+    }
+    html += '</thead><tbody>';
+    for (let row = 1; row <= lastRow; row++) {
+        const entry = index ? index.rows.get(row) : null;
+        if (hideSkipped && entry && _UC_SKIPPED[entry.role]) continue;
+        const [label, rowClass] = placed && row === reading.header_row ? ['kopregel', 'uc-r-header'] : _ucExtractRole(file, entry);
+        const line = cells.get(row);
+        html += `<tr data-r="${row}" class="${rowClass}"><td class="uc-g-rownum">${row}</td>`;
+        if (reading) html += `<td class="uc-g-role">${escapeHtml(label)}</td>`;
+        for (let col = 0; col < lastCol; col++) {
+            const cell = line ? line.get(col) : null;
+            let cls = classes[col];
+            const mark = index ? _UC_MARK_CLASS[index.marks.get(`${row}:${col}`)] : '';
+            if (mark) cls += ` ${mark}`;
+            if (cell && cell[1] === 's') cls += ' uc-txt';
+            if (cell && cell[1] === 'e') cls += ' uc-v-error';
+            html += `<td class="${cls}" data-c="${col}">${cell ? escapeHtml(_ucCellText(cell[0], cell[1])) : ''}</td>`;
+        }
+        html += '</tr>';
+    }
+    return html + '</tbody></table>';
+}
+
+// What one cell of an extract was taken for, in words.
+function _ucDescribeExtractCell(file, view, grid, row, col) {
+    const reading = view && view.reading && view.reading.sheet === grid.name ? view.reading : null;
+    const name = _ucColumnName(col);
+    const column = reading ? (reading.columns || []).find(item => item.col === col) : null;
+    if (!row) {
+        if (!reading) return `Kolom ${name}.`;
+        if (!column || !column.used) return `Kolom ${name} wordt niet gelezen.`;
+        return `Kolom ${name}: '${column.name}', gelezen als ${(_UC_COLUMN_LABELS[file] || {})[column.name] || column.name}.`;
+    }
+    const line = _ucCellsOf(grid).get(row);
+    const cell = line ? line.get(col) : null;
+    const parts = [`Cel ${name}${row}: ${cell ? '“' + _ucCellText(cell[0], cell[1]) + '”' : 'leeg'}.`];
+    if (!reading) {
+        parts.push('Dit blad wordt niet gelezen.');
+        return parts.join(' ');
+    }
+    if (!_ucPlacedOn(reading, grid)) {
+        parts.push('De regels konden niet aan het blad gekoppeld worden.');
+        return parts.join(' ');
+    }
+    if (row === reading.header_row) {
+        parts.push('Kopregel.');
+        return parts.join(' ');
+    }
+    const index = _ucIndexOf(reading);
+    const entry = index.rows.get(row);
+    if (!entry) {
+        parts.push('Niet gelezen.');
+        return parts.join(' ');
+    }
+    const skipped = {
+        other_plant: `Andere plant (${entry.plant || '?'}): niet gelezen.`,
+        no_material: 'Geen materiaal: niet gelezen.',
+        no_quantity: 'Hoeveelheid 0 of leeg: niet gelezen.',
+        no_work_center: 'Geen werkplek: niet gelezen.',
+        other_bom: `Een andere stuklijst van ${entry.parent || '?'} (verbruik ${entry.usage || '?'}): niet gelezen; `
+            + `gerekend wordt met de productiestuklijst (verbruik ${entry.kept_usage || '?'}).`,
+    }[entry.role];
+    if (skipped) {
+        parts.push(skipped);
+        return parts.join(' ');
+    }
+    if (!column || !column.used) parts.push('Deze kolom wordt niet gelezen.');
+    if (file === 'bom') {
+        parts.push(`Recept ${entry.parent}, component ${entry.component}.`);
+        if (entry.factor) parts.push(`Eenheid ${entry.unit}: de hoeveelheid telt ×${_ucFactor(entry.factor)}.`);
+        if (entry.uom === 'suspect') parts.push('Deze component lijkt in kg ingevoerd terwijl het recept in ton staat: beslis bovenaan.');
+        if (entry.uom === 'converted') parts.push(`Omgerekend met de bevestigde factor ×${_ucFactor(entry.override)}.`);
+        if (entry.uom_double) parts.push('Na de omrekening is de dosering onwaarschijnlijk klein: misschien is de bron al omgerekend.');
+        if (entry.component_status === 'unknown') parts.push('De component staat niet in de masterdata.');
+        if (entry.component_status === 'inactive') parts.push('De component is inactief in de masterdata.');
+        if (entry.parent_status === 'unknown') parts.push('Het recept staat niet in de masterdata.');
+        if (entry.parent_status === 'inactive') parts.push('Het recept is inactief in de masterdata.');
+        if (entry.coproduct) parts.push('Co-product.');
+    } else if (file === 'routing') {
+        parts.push(`Routing van ${entry.material} op werkplek ${entry.work_center}.`);
+        if (!entry.machine_known) parts.push('Deze werkplek staat niet in de masterdata.');
+        if (entry.material_status === 'unknown') parts.push('Het materiaal staat niet in de masterdata.');
+        if (entry.material_status === 'inactive') parts.push('Het materiaal is inactief in de masterdata.');
+    } else {
+        parts.push(`Voorraad van ${entry.material}.`);
+        if (index.marks.get(`${row}:${col}`) === 'unreadable') parts.push('Geen getal: als 0 gelezen.');
+        parts.push(entry.material_status === 'active' ? 'Telt mee in de planning.' : 'Niet in de planning: alleen voorraad.');
+        if (entry.added_to) parts.push(`Opgeteld bij rij ${entry.added_to} (zelfde materiaal).`);
+    }
+    return parts.join(' ');
+}
+
+function _ucExtractViewHtml(check, file) {
+    const view = _ucViewOf(check, file);
+    let html = _ucFileWarningsHtml(check, file);
+    if (!view.grids) {
+        const cached = uploadCheck.sheetCache[file];
+        if (cached && cached.error) {
+            return html + `<div class="uc-refusal" id="uploadCheckSheetError">Het bestand kon niet worden getoond: ${escapeHtml(cached.error)} `
+                + `<button type="button" class="uc-tab-read" data-file="${file}" onclick="uploadCheckRetrySheet(this.dataset.file)">Opnieuw</button></div>`;
+        }
+        _ucLoadSheet(file);
+        return html + '<div class="uc-note" id="uploadCheckSheetLoading">Het bestand wordt geladen...</div>';
+    }
+    const shown = _ucShownGrid(check);
+    if (!shown) return html + '<div class="uc-note">Dit bestand kon niet worden getoond.</div>';
+    const reading = view.reading && view.reading.sheet === shown.name ? view.reading : null;
+    const placed = reading ? _ucPlacedOn(reading, shown) : false;
+    if (reading && !placed) {
+        html += '<div class="uc-warning" id="uploadCheckNotPlaced">De regels konden niet aan het blad gekoppeld worden; '
+            + 'alleen de kolommen zijn aangeduid.</div>';
+    }
+    if (reading && placed) {
+        const skipped = (reading.rows || []).filter(entry => _UC_SKIPPED[entry.role]).length;
+        if (skipped) {
+            html += `<div class="uc-note" id="uploadCheckSkipped">${_ucCount(skipped, 'overgeslagen rij', 'overgeslagen rijen')} `
+                + `(andere plant, geen materiaal, ...) ${uploadCheck.showSkipped ? 'staan erbij' : 'zijn verborgen'}. `
+                + `<button type="button" class="uc-tab-read" onclick="uploadCheckToggleSkipped()">${uploadCheck.showSkipped ? 'Verberg' : 'Toon'}</button></div>`;
+        }
+    }
+    html += _ucExtractLegendHtml(file, reading);
+    html += `<div class="uc-sheet-wrap" id="uploadCheckSheetWrap" onmouseover="uploadCheckCellInfo(event)">${_ucExtractGridHtml(file, view, shown)}</div>`;
+    if (shown.cut_rows || shown.cut_cols) {
+        html += '<div class="uc-note">Het blad is groter dan hier getoond; de lezing gaat over het hele blad.</div>';
+    }
+    html += `<div class="uc-note uc-cell-info" id="uploadCheckCellInfo">${reading
+        ? 'Ga met de muis over een cel om te zien hoe ze gelezen wordt.' : 'Dit blad wordt niet gelezen.'}</div>`;
+    let tabs = '<div class="uc-tabs" id="uploadCheckTabs">';
+    (view.grids || []).forEach(grid => {
+        const note = view.reading && view.reading.sheet === grid.name ? ' · gelezen' : (grid.hidden ? ' · verborgen' : '');
+        tabs += `<button type="button" class="uc-tab${grid === shown ? ' uc-tab-on' : ''}" data-sheet="${escapeHtml(grid.name)}" `
+            + `onclick="uploadCheckShowSheet(this.dataset.sheet)">${escapeHtml(grid.name + note)}</button>`;
+    });
+    return html + tabs + '</div>';
+}
+
+// The cells of an extract, fetched when its tab is first opened and kept for
+// as long as the pop-up is open (they do not depend on the planning month).
+async function _ucLoadSheet(file) {
+    if (uploadCheck.sheetLoading[file] || uploadCheck.sheetCache[file]) return;
+    const sent = uploadCheck.input && uploadCheck.input.files ? uploadCheck.input.files[file] : null;
+    const generation = uploadCheck.generation;
+    uploadCheck.sheetLoading[file] = true;
+    let entry;
+    try {
+        if (!sent) throw new Error('het bestand is niet meer beschikbaar');
+        const form = new FormData();
+        form.append('file', sent);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), uploadCheck.uploadDeadlineMs);
+        try {
+            const res = await fetch('/api/upload/sheet', { method: 'POST', body: form, signal: controller.signal });
+            const body = await res.json().catch(() => ({}));
+            entry = res.ok && Array.isArray(body.grids) ? { grids: body.grids } : { error: body.error || ('HTTP ' + res.status) };
+        } finally {
+            clearTimeout(timer);
+        }
+    } catch (err) {
+        entry = { error: (err && err.message) || String(err) };
+    } finally {
+        uploadCheck.sheetLoading[file] = false;
+    }
+    if (generation !== uploadCheck.generation) return;
+    uploadCheck.sheetCache[file] = entry;
+    if (uploadCheck.open && uploadCheck.check && _ucShownFile(uploadCheck.check) === file) {
+        const holder = document.getElementById('uploadCheckSheetView');
+        if (holder) holder.innerHTML = _ucSheetViewHtml(uploadCheck.check);
+    }
+}
+
+function uploadCheckRetrySheet(file) {
+    if (!uploadCheck.open || !uploadCheck.check) return;
+    delete uploadCheck.sheetCache[file];
+    const holder = document.getElementById('uploadCheckSheetView');
+    if (holder) holder.innerHTML = _ucSheetViewHtml(uploadCheck.check);
+}
+
+function uploadCheckToggleSkipped() {
+    if (!uploadCheck.open || !uploadCheck.check) return;
+    uploadCheck.showSkipped = !uploadCheck.showSkipped;
+    const holder = document.getElementById('uploadCheckSheetView');
+    if (holder) holder.innerHTML = _ucSheetViewHtml(uploadCheck.check);
+}
+
+// ----- Decisions that belong in the check: units of the BOM, missing master records -----
+// Taken here, they are kept at once, as anywhere else in the application
+// (they hold for every instance), and the files are checked again: the
+// decision changes what they read as. After the check nothing is left to decide.
+
+function _ucDecisionsHtml(check) {
+    const open = (check.uom && check.uom.open) || [];
+    if (!open.length) return '';
+    let html = '<div class="uc-section" id="uploadCheckDecisions"><div class="uc-title">Eerst beslissen: eenheden in de BOM</div>'
+        + '<div class="uc-note">Deze componenten lijken in kg ingevoerd terwijl het recept in ton staat. Je keuze geldt voor '
+        + 'alle instanties en wordt meteen bewaard; daarna worden de bestanden opnieuw gecontroleerd.</div>';
+    open.forEach(suspect => {
+        const factor = suspect.proposed_factor || 0.001;
+        html += `<div class="uc-decision" data-component="${escapeHtml(suspect.component_material)}">`
+            + `<b>${escapeHtml(suspect.component_material)}</b> ${escapeHtml(suspect.component_name || '')}: `
+            + `${_ucCount((suspect.recipes || []).length, 'recept', 'recepten')}, tot ${escapeHtml(_ucFactor(suspect.max_ratio))} `
+            + `per eenheid van het recept; omgerekend (×${escapeHtml(_ucFactor(factor))}) `
+            + `${escapeHtml(_ucFactor(Number(suspect.max_ratio) * factor))}. `
+            + `<button type="button" class="uc-tab-read" data-action="convert" `
+            + `onclick="uploadCheckUomDecide(this.parentElement.dataset.component, 'convert')"${_uploadCheckFrozen()}>Omrekenen</button> `
+            + `<button type="button" class="uc-tab-read" data-action="dismiss" `
+            + `onclick="uploadCheckUomDecide(this.parentElement.dataset.component, 'dismiss')"${_uploadCheckFrozen()}>Klopt zo</button>`
+            + '</div>';
+    });
+    return html + '</div>';
+}
+
+async function uploadCheckUomDecide(component, action) {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled || !uploadCheck.check) return;
+    const suspect = ((uploadCheck.check.uom || {}).open || []).find(item => item.component_material === component);
+    if (!suspect || (action !== 'convert' && action !== 'dismiss')) return;
+    const decision = { component, action };
+    if (action === 'convert') decision.factor = suspect.proposed_factor || 0.001;
+    await _ucDecideThenRecheck('Beslissing bewaren...', '/api/uom/decisions', { decisions: [decision] });
+}
+
+async function uploadCheckAddToMaster(material) {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled || !uploadCheck.check) return;
+    if (!((uploadCheck.check.consistency || []).some(item => item.material === material))) return;
+    await _ucDecideThenRecheck('Materiaal toevoegen...', '/api/master_data/materials/add', { material });
+}
+
+async function _ucDecideThenRecheck(busyText, url, body) {
+    const generation = uploadCheck.generation;
+    uploadCheck.busy = true;
+    let error = '';
+    let keptAnyway = '';
+    let unanswered = false;
+    try {
+        _renderUploadCheckFooter();
+        setBusy(true, busyText);
+        try {
+            const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                           body: JSON.stringify(body) });
+            const data = await res.json().catch(() => ({}));
+            // The server says what became of the decision ('saved'). Without
+            // that, a refusal (4xx) saved nothing and a server error (5xx) may
+            // have come after it was saved: no proof either way.
+            const failed = !res.ok || !!data.error;
+            const why = data.error || ('HTTP ' + res.status);
+            if (failed && data.saved === true) keptAnyway = why;
+            else if (failed && (data.saved === false || res.status < 500)) error = why;
+            else if (failed) unanswered = true;
+        } finally {
+            setBusy(false);
+        }
+    } catch (err) {
+        // No answer: the server may have saved the decision all the same.
+        unanswered = true;
+    } finally {
+        uploadCheck.busy = false;
+    }
+    if (generation !== uploadCheck.generation) return;
+    if (error) {
+        uploadCheck.error = 'Niet bewaard: ' + error;
+        renderUploadCheck();
+        return;
+    }
+    // Saved, or not known: the check is done again and shows what holds now.
+    uploadCheck.decided = true;
+    await _recheckUpload();
+    if (keptAnyway && generation === uploadCheck.generation && !uploadCheck.error) {
+        uploadCheck.error = 'Bewaard, maar: ' + keptAnyway;
+        renderUploadCheck();
+    }
+    if (unanswered && generation === uploadCheck.generation && !uploadCheck.error) {
+        uploadCheck.error = 'De server gaf geen bruikbaar antwoord op deze beslissing; of ze bewaard is, '
+            + 'is niet zeker. De controle is opnieuw gedaan en toont wat nu geldt.';
+        renderUploadCheck();
+    }
+}
+
+// Which columns of the sheet the plan reads, in one line.
+function _ucPlanColumnsLine(check) {
+    const reading = check.view && check.view.reading;
+    const periods = (check.planning && check.planning.periods) || [];
+    if (!reading || !periods.length) return '';
+    const cols = (reading.columns || []).filter(column => (column.plan || []).length).map(column => column.col);
+    if (!cols.length) {
+        return '<div class="uc-warning" id="uploadCheckPlanColumns">Geen enkele kolom van het blad valt in het plan.</div>';
+    }
+    return `<div class="uc-note" id="uploadCheckPlanColumns">Het plan (${escapeHtml(_ucMonthName(periods[0]))} t/m `
+        + `${escapeHtml(_ucMonthName(periods[periods.length - 1]))}) leest ${escapeHtml(_ucColumnSpan(cols))} van het blad (&#9656;).</div>`;
+}
+
+function _ucForecastSection(check) {
+    const file = (check.files || []).find(item => item.role === 'forecast');
+    const forecast = check.forecast;
+    let html = '<div class="uc-section"><div class="uc-title">Forecast</div>';
+    if (file) html += `<div class="uc-note" id="uploadCheckForecastFile">Bestand: ${escapeHtml(file.filename)}</div>`;
+    if (forecast && forecast.summary && forecast.summary.materials) {
+        const s = forecast.summary;
+        html += `<div id="uploadCheckForecast">${_ucCount(s.materials, 'materiaal', 'materialen')}, ${_ucCount(s.months, 'maand', 'maanden')} `
+            + `(${escapeHtml(s.first_period)} t/m ${escapeHtml(s.last_period)}), som van alle volumes ${_ucNum(s.volume_total)}.</div>`;
+        html += `<div class="uc-note">Gelezen van blad '${escapeHtml(s.sheet)}'${s.header_row ? ', kopregel in rij ' + escapeHtml(String(s.header_row)) : ''}, `
+            + `kolom '${escapeHtml(s.material_column)}'${s.sheet_chosen ? ' (blad door jou gekozen)' : ''}.</div>`;
+        const left = (s.unknown || 0) + (s.inactive || 0);
+        html += `<div class="uc-note">In het plan: ${_ucCount(s.planned, 'materiaal', 'materialen')}.`
+            + (left ? ` Niet in het plan: ${_ucNum(left)} (${_ucNum(s.unknown || 0)} niet in de masterdata, ${_ucNum(s.inactive || 0)} inactief).` : '')
+            + (s.totals_skipped ? ` Totaalregels overgeslagen: ${_ucNum(s.totals_skipped)}.` : '') + '</div>';
+    } else if (forecast) {
+        html += '<div class="uc-note">Er is geen forecast ingelezen.</div>';
+    }
+    html += _ucSheetChoice(check);
+    html += _ucPlanColumnsLine(check);
+    // The workbook itself, with the reading drawn over it.
+    html += `<div id="uploadCheckSheetView">${_ucSheetViewHtml(check)}</div>`;
+    if (forecast) html += _ucMonthTable(check) + _ucNotPlanned(forecast);
+    return html + '</div>';
+}
+
+function _ucOtherFiles(check) {
+    const counts = check.counts;
+    const name = role => {
+        const file = (check.files || []).find(item => item.role === role);
+        return file ? escapeHtml(file.filename) : '';
+    };
+    let html = '<div class="uc-section"><div class="uc-title">Overige bestanden en masterdata</div><table class="uc-table" id="uploadCheckFiles"><tbody>';
+    const row = (label, file, what) => `<tr><td>${label}</td><td style="text-align:left">${file}</td><td style="text-align:left">${what}</td></tr>`;
+    html += row('BOM', name('bom'), counts ? _ucCount(counts.bom_items, 'regel', 'regels') : '');
+    html += row('Routing', name('routing'), counts ? _ucCount(counts.routing_items, 'regel', 'regels') : '');
+    html += row('Stock', name('stock'), counts ? _ucCount(counts.stock_materials, 'materiaal met voorraad', 'materialen met voorraad') : '');
+    if (check.master) {
+        html += row('Masterdata', escapeHtml(check.master.label || ''),
+            counts ? `${_ucCount(counts.materials, 'materiaal', 'materialen')}, ${_ucCount(counts.machines, 'machine', 'machines')}` : '');
+    }
+    return html + '</tbody></table></div>';
+}
+
+function _ucNotices(check) {
+    // A warning about a file that is shown is shown with that file.
+    const warnings = (check.warnings || []).filter(item => !_ucShownWithFile(check, item));
+    const loose = check.consistency || [];
+    if (!warnings.length && !loose.length) return '';
+    let html = '<div class="uc-section"><div class="uc-title">Meldingen bij het inlezen</div>';
+    warnings.forEach(item => {
+        html += `<div class="uc-warning"><b>${escapeHtml(item.source)}</b>: ${escapeHtml(item.message)}</div>`;
+    });
+    if (loose.length) {
+        const list = loose.slice(0, 40).map(item => `${item.material} ${item.material_name || ''} (${(item.referenced_in || []).join('/')}, `
+            + `${item.issue === 'inactive' ? 'inactief' : 'ontbreekt'})`).join('\n');
+        html += `<div class="uc-warning" title="${escapeHtml(list)}">BOM en forecast verwijzen naar ${_ucCount(loose.length, 'materiaal dat', 'materialen die')} `
+            + 'niet actief in de masterdata staan. &#9432;</div>';
+        // A missing master record can be added here, as from the banner it
+        // used to come with; the files are then checked again.
+        const missing = loose.filter(item => item.issue !== 'inactive').slice(0, 10);
+        if (missing.length) {
+            html += '<div class="uc-note" id="uploadCheckAddMaster">' + missing.map(item =>
+                `<span class="uc-add">${escapeHtml(item.material)} <button type="button" class="uc-tab-read" `
+                + `data-material="${escapeHtml(item.material)}" onclick="uploadCheckAddToMaster(this.dataset.material)"`
+                + `${_uploadCheckFrozen()} title="Voegt nu een minimaal record toe aan de masterdata (ook als je annuleert); `
+                + `vul prijs en inrichting later aan in de masterdata.">+ masterdata</button></span>`).join('') + '</div>';
+        }
+    }
+    return html + '</div>';
+}
+
+function renderUploadCheck() {
+    const body = document.getElementById('uploadCheckBody');
+    if (!body) return;
+    let html;
+    try {
+        html = _uploadCheckHtml();
+    } catch (err) {
+        // A check the page cannot show is not a check the planner can approve.
+        uploadCheck.check = null;
+        uploadCheck.error = 'De controle kon niet worden getoond (' + ((err && err.message) || err)
+            + '). Er is niets opgeslagen.';
+        html = `<div class="uc-refusal" id="uploadCheckError">${escapeHtml(uploadCheck.error)}</div>`;
+    }
+    body.innerHTML = html;
+    _renderUploadCheckFooter();
+}
+
+function _uploadCheckHtml() {
+    const check = uploadCheck.check;
+    let html = '';
+    if (uploadCheck.error) {
+        html += `<div class="uc-refusal" id="uploadCheckError">${escapeHtml(uploadCheck.error)}</div>`;
+    }
+    if (uploadCheck.unsettled) {
+        html += '<div class="uc-warning" id="uploadCheckUnknown">Zolang niet bekend is of de eerdere poging is opgeslagen, '
+            + 'staan de planningsmaand en het blad vast. Akkoord en Annuleren vragen het eerst na bij de server.</div>';
+    }
+    if (!check) {
+        html += uploadCheck.busy ? '<div class="uc-note">De bestanden worden opnieuw gecontroleerd...</div>'
+            : (uploadCheck.unsettled ? '<div class="uc-note">Er is geen controle beschikbaar. Annuleer om na te vragen wat er is opgeslagen.</div>'
+                : '<div class="uc-note">Er is geen controle beschikbaar. Wijzig de planningsmaand of annuleer.</div>');
+        if (!uploadCheck.busy && !uploadCheck.unsettled) {
+            html += `<div class="uc-note" style="margin-top:6px">Planningsmaand: <input type="month" id="uploadCheckMonth" class="uc-input" `
+                + `value="${escapeHtml(uploadCheck.input.planningMonth || '')}" onchange="uploadCheckMonthChanged(this.value)"></div>`;
+        }
+    } else {
+        (check.refusals || []).forEach(text => {
+            html += `<div class="uc-refusal" data-uc-refusal="1">${escapeHtml(text)}</div>`;
+        });
+        html += _ucDecisionsHtml(check);
+        html += _ucPlanSection(check) + _ucForecastSection(check) + _ucOtherFiles(check) + _ucNotices(check);
+    }
+    return html;
+}
+
+// What the page does once the server has stored the four extracts as an instance.
+async function _finishMultiUpload(data, forecastFile, bomFile, note) {
+    document.getElementById('fileBanner').classList.remove('hidden');
+    document.getElementById('fileName').textContent = data.custom_name || data.filename;
+    document.getElementById('fileStats').textContent = `${data.summary.materials} materials | ${data.summary.bom_items} BOM | ${data.summary.machines} machines`;
+    _showForecastSummary(data.summary.forecast);
+    document.getElementById('kpi-mat').textContent = data.summary.materials;
+    document.getElementById('kpi-bom').textContent = data.summary.bom_items;
+    document.getElementById('calcBtn').disabled = false;
+    if (data.planning_month) document.getElementById('planningMonth').value = data.planning_month;
+    if (data.months_actuals !== undefined) document.getElementById('monthsActuals').value = data.months_actuals;
+    if (data.months_forecast !== undefined) document.getElementById('monthsForecast').value = data.months_forecast;
+    _planningFieldsOwner = String(data.session_id);
+    _syncUploadSessionNameSuggestion(false, data.filename || forecastFile.name || bomFile.name);
+    updateHorizonDisplay();
+    state.activeSessionId = data.session_id;
+    state.valueAuxEdits = {};
+    state.valueRowDeltas = {};
+    state.demandTurnoverDeltas = {};
+    _setMachineDeltaSummary(null);
+    log('Extract files loaded: ' + data.filename + (data.planning_month ? ' | Planning month: ' + data.planning_month : ''));
+    (data.warnings || []).forEach(msg => {
+        notify(msg, 'warning', 7200);
+        log('Upload warning: ' + msg);
+    });
+    _markAutoSaved();
+    status('Click Calculate');
+    // Bounded: a list that does not come must not keep the page busy after
+    // an upload that was stored. It still fills in when it comes.
+    await _ucRefreshSessionList();
+    _resetMultiUploadInputs();
+    _announceUpload(data, note);
+}
+
+// The four file inputs empty again, as after every upload that was stored.
+function _resetMultiUploadInputs() {
+    document.getElementById('multiBomFile').value = '';
+    document.getElementById('multiRoutingFile').value = '';
+    document.getElementById('multiStockFile').value = '';
+    document.getElementById('multiForecastFile').value = '';
+    document.getElementById('multiAutoFileInput').value = '';
+    const feedback = document.getElementById('multiDropFeedback');
+    if (feedback) feedback.textContent = 'Bestandsnamen worden automatisch gekoppeld. Je kan ze hieronder nog aanpassen.';
+    const compactText = document.getElementById('multiDropCompactText');
+    if (compactText) compactText.textContent = 'Controleer hieronder of alles goed staat.';
+    setMultiDropCompact(false);
+}
+
 async function uploadMultiFiles() {
-    if (isBusy()) return;
+    if (isBusy() || uploadCheck.open) return;
     const bomFile = document.getElementById('multiBomFile').files[0];
     const routingFile = document.getElementById('multiRoutingFile').files[0];
     const stockFile = document.getElementById('multiStockFile').files[0];
@@ -12554,71 +14331,31 @@ async function uploadMultiFiles() {
         const msg = `Totale upload is te groot (${(totalSize/1024/1024).toFixed(1)} MB, limiet 512 MB).`;
         _showUploadError(msg); notify(msg, 'error', 4200); return;
     }
-    setBusy(true, 'Uploading extract files...');
-    status('Uploading extract files...');
     _hideUploadError();
     log('Uploading extract files (' + (totalSize/1024/1024).toFixed(1) + ' MB): ' + allFiles.map(f => f.name).join(', '));
-    const formData = new FormData();
-    formData.append('bom_file', bomFile);
-    formData.append('routing_file', routingFile);
-    formData.append('stock_file', stockFile);
-    formData.append('forecast_file', forecastFile);
     _syncUploadSessionNameSuggestion(false, forecastFile.name || bomFile.name);
-    _appendPlanningSetupFormData(formData);
+    // One snapshot of what is sent. The preview and the commit are both built
+    // from it, so they cannot drift apart while the pop-up is open.
+    const monthField = document.getElementById('planningMonth');
+    const month = ((monthField && monthField.value) || '').trim();
+    const input = {
+        files: { bom: bomFile, routing: routingFile, stock: stockFile, forecast: forecastFile },
+        customName: (document.getElementById('uploadSessionName')?.value || '').trim(),
+        planningMonth: month,
+        // typed: entered by the planner; page: was on the page already; master: empty, the server proposes
+        monthSource: !month ? 'master' : (monthField.dataset.typed === month ? 'typed' : 'page'),
+        monthsActuals: (document.getElementById('monthsActuals')?.value || '').trim(),
+        monthsForecast: (document.getElementById('monthsForecast')?.value || '').trim(),
+        sheet: '',
+    };
     try {
-        const result = await _robustUpload('/api/upload', formData, 'extract-bestanden');
-        if (!result.ok) {
-            _showUploadError(result.error, result.missing);
-            status('Error');
-            notify(result.error, 'error', 5200);
-            log('Upload failed [' + (result.kind || '?') + ']: ' + result.error);
-            return;
-        }
-        const data = result.data;
-        document.getElementById('fileBanner').classList.remove('hidden');
-        document.getElementById('fileName').textContent = data.custom_name || data.filename;
-        document.getElementById('fileStats').textContent = `${data.summary.materials} materials | ${data.summary.bom_items} BOM | ${data.summary.machines} machines`;
-        document.getElementById('kpi-mat').textContent = data.summary.materials;
-        document.getElementById('kpi-bom').textContent = data.summary.bom_items;
-        document.getElementById('calcBtn').disabled = false;
-        if (data.planning_month) document.getElementById('planningMonth').value = data.planning_month;
-        if (data.months_actuals !== undefined) document.getElementById('monthsActuals').value = data.months_actuals;
-        if (data.months_forecast !== undefined) document.getElementById('monthsForecast').value = data.months_forecast;
-        _syncUploadSessionNameSuggestion(false, data.filename || forecastFile.name || bomFile.name);
-        updateHorizonDisplay();
-        state.activeSessionId = data.session_id;
-        state.valueAuxEdits = {};
-        state.valueRowDeltas = {};
-        state.demandTurnoverDeltas = {};
-        _setMachineDeltaSummary(null);
-        log('Extract files loaded: ' + data.filename + (data.planning_month ? ' | Planning month: ' + data.planning_month : ''));
-        (data.warnings || []).forEach(msg => {
-            notify(msg, 'warning', 7200);
-            log('Upload warning: ' + msg);
-        });
-        _markAutoSaved();
-        status('Click Calculate');
-        await loadSessions();
-        // Reset file inputs
-        document.getElementById('multiBomFile').value = '';
-        document.getElementById('multiRoutingFile').value = '';
-        document.getElementById('multiStockFile').value = '';
-        document.getElementById('multiForecastFile').value = '';
-        document.getElementById('multiAutoFileInput').value = '';
-        const feedback = document.getElementById('multiDropFeedback');
-        if (feedback) feedback.textContent = 'Bestandsnamen worden automatisch gekoppeld. Je kan ze hieronder nog aanpassen.';
-        const compactText = document.getElementById('multiDropCompactText');
-        if (compactText) compactText.textContent = 'Controleer hieronder of alles goed staat.';
-        setMultiDropCompact(false);
-        notify(`Actieve instantie: ${data.custom_name || data.filename}`, 'success');
+        await startUploadCheck(input, (data, note) => _finishMultiUpload(data, forecastFile, bomFile, note));
     } catch (err) {
         const msg = 'Onverwachte UI-fout na multi-upload: ' + ((err && err.message) || err);
         _showUploadError(msg);
         notify(msg, 'error', 5200);
         status('Error');
         log(msg);
-    } finally {
-        setBusy(false);
     }
 }
 
@@ -12799,6 +14536,9 @@ async function switchSession(sessionId) {
         document.getElementById('fileBanner').classList.remove('hidden');
         document.getElementById('fileName').textContent = data.custom_name || data.filename;
         document.getElementById('fileStats').textContent = `${m.materials || 0} materials | ${m.bom_items || 0} BOM | ${m.machines || 0} machines`;
+        // What the forecast reader took in at upload, kept with the instance:
+        // an instance that is not calculated yet has no results to carry it.
+        _showForecastSummary(m.forecast || null);
         document.getElementById('kpi-mat').textContent = m.materials || '-';
         document.getElementById('kpi-bom').textContent = m.bom_items || '-';
         document.getElementById('calcBtn').disabled = false;
@@ -12809,6 +14549,21 @@ async function switchSession(sessionId) {
         }
         if (params.months_actuals !== undefined) document.getElementById('monthsActuals').value = params.months_actuals;
         if (params.months_forecast !== undefined) document.getElementById('monthsForecast').value = params.months_forecast;
+        // An instance that was uploaded but never calculated has no parameters.
+        // What was approved at its upload is kept in its metadata. Without it
+        // the fields keep what they held (after a reload: nothing; after a
+        // switch: the month of the other instance) and the first calculation
+        // starts in another month than the one approved. Only when the fields
+        // are not this instance's already: selecting it again must not undo
+        // what the planner typed since.
+        if (!data.calculated && !params.planning_month && _planningFieldsOwner !== String(sessionId)) {
+            if (/^\d{4}[-\/]\d{2}$/.test(String(m.planning_month || ''))) {
+                document.getElementById('planningMonth').value = String(m.planning_month).replace('/', '-');
+            }
+            if (m.months_actuals !== undefined && m.months_actuals !== null) document.getElementById('monthsActuals').value = m.months_actuals;
+            if (m.months_forecast !== undefined && m.months_forecast !== null) document.getElementById('monthsForecast').value = m.months_forecast;
+        }
+        _planningFieldsOwner = String(sessionId);
         updateHorizonDisplay();
         _rememberMachineDeltaSummaryForSession();
         state.activeSessionId = data.active_session_id;

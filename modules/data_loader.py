@@ -29,6 +29,47 @@ from modules.models import (
 _SAP_NUMBER_RE = re.compile(
     r"^\s*(-?)\s*([\d,]+(?:\.\d+)?)(?:\s+[A-Za-z][A-Za-z0-9]{0,4})?\s*$")
 
+# `extract_files` maps 'bom', 'routing', 'stock' and 'forecast' to file paths.
+# It may carry one entry that is not a path: the name of the sheet the planner
+# chose for the forecast when the files were uploaded. It lives in this dict,
+# and not beside it, because the dict is what a session stores and what every
+# calculation and rebuild hands to the loader as a whole: a reading choice
+# kept anywhere else could be left behind on one of those paths.
+FORECAST_SHEET_KEY = 'forecast_sheet'
+EXTRACT_FILE_KEYS = ('bom', 'routing', 'stock', 'forecast')
+
+
+def _sap_code(value) -> Optional[str]:
+    """A SAP code cell as text ('1' for 1, 1.0 and '1'); None when blank."""
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return None
+    text = str(value).strip()
+    if re.fullmatch(r'-?\d+\.0+', text):
+        text = text.split('.')[0]
+    return text or None
+
+
+def _recipe_identity(item: BOMItem) -> Tuple[str, str, str]:
+    # Normalised: a column with blanks reaches pandas as float ('2.0'), and
+    # '10.0' would sort before '2.0' as text.
+    return tuple(_sap_code(value) or '' for value in
+                 (item.bom_usage, item.bill_of_material, item.alternative_bom))
+
+
+def _recipe_rank(identity: Tuple[str, str, str]):
+    """Production BOM (usage 1) first, then the lowest usage, alternative, BOM number."""
+    usage, bill, alternative = identity
+
+    def number(text):
+        return (0, int(text), '') if text.isdigit() else (1, 0, text)
+
+    return (usage != '1', number(usage), number(alternative), bill)
+
+
+def _recipe_label(identity: Tuple[str, str, str]) -> str:
+    usage, bill, alternative = identity
+    return f"verbruik {usage or '?'} (stuklijst {bill or '?'}, alternatief {alternative or '?'})"
+
 
 class DataLoader:
     def __init__(self, excel_file=None, extract_files=None, config_overrides=None,
@@ -62,6 +103,15 @@ class DataLoader:
         self.machine_groups: Dict[str, MachineGroup] = {}
         self.forecasts: Dict[str, Dict[str, float]] = {}
         self.forecast_first_period: Optional[str] = None  # earliest period key in Forecast sheet
+        # What the forecast reader found: the months that have a column, a
+        # summary for the planner, and input that contradicts itself (read the
+        # way it always was, but no basis for a new upload).
+        self.forecast_periods: List[str] = []
+        self.forecast_summary: Optional[dict] = None
+        self.forecast_blocking: List[str] = []
+        # material -> {'name', 'values'} for every material the forecast file
+        # holds, also the ones the master does not plan.
+        self.forecast_file_rows: Dict[str, dict] = {}
         self.stock_levels: Dict[str, float] = {}
         self.stock: Dict[str, Dict[str, float]] = {}  # NEW: includes both qty and value
         self.safety_stock: Dict[str, SafetyStockConfig] = {}
@@ -293,6 +343,22 @@ class DataLoader:
             warnings.append(entry)
         if echo:
             print(f"  >> WAARSCHUWING [{source}]: {message}")
+
+    def _record_extract_row(self, extract: str, sheet: str, columns, index, role: str,
+                            **details) -> None:
+        """What an extract loader took one row of its sheet for.
+
+        For the upload check, which draws it over the sheet. `index` is the
+        row's position under the header row (the pandas index), `columns` the
+        header as pandas read it. Recording never changes what is read.
+        """
+        # getattr: loaders built without __init__ (store hydration, tests).
+        reading = getattr(self, 'extract_reading', None)
+        if reading is None:
+            reading = self.extract_reading = {}
+        entry = reading.setdefault(extract, {'sheet': sheet, 'columns': [str(c) for c in columns],
+                                             'rows': []})
+        entry['rows'].append(dict(index=int(index), role=role, **details))
 
     def _report_sap_number_warnings(self, where: str):
         if not self.sap_number_warnings:
@@ -629,6 +695,44 @@ class DataLoader:
             # warning never reaches the planner who must act on it.
             self.uom_double_warnings.append(component)
 
+    def _keep_one_bom_per_parent(self, source: str) -> Dict[int, Tuple[Tuple[str, str, str], Tuple[str, str, str]]]:
+        """Keep one recipe per parent: the production BOM.
+
+        SAP can hold several BOMs for one material: BOM usage 1 (production),
+        2 (engineering), 3 (universal), ..., or alternatives. The engine takes
+        one quantity per parent and component, so with several BOMs the last
+        row of the file silently won while the row label showed the first
+        (Winterswijk 600007770: three BOMs in usage 1, 2 and 3; planned with
+        the last one). The production BOM (usage 1) is kept, else the
+        lowest usage; within it the lowest alternative. Every parent where a
+        choice was made is named in a load warning.
+
+        Returns, for each dropped item (by id), (its recipe, the kept recipe).
+        """
+        groups: Dict[Tuple[str, str], List[BOMItem]] = defaultdict(list)
+        for item in self.bom:
+            groups[(item.plant, item.parent_material)].append(item)
+        dropped = {}
+        for (_plant, parent), items in groups.items():
+            recipes = sorted({_recipe_identity(item) for item in items}, key=_recipe_rank)
+            if len(recipes) < 2:
+                continue
+            kept = recipes[0]
+            for item in items:
+                identity = _recipe_identity(item)
+                if identity != kept:
+                    dropped[id(item)] = (identity, kept)
+            name = items[0].parent_name or ''
+            which = ('de productiestuklijst' if kept[0] == '1'
+                     else 'de stuklijst met het laagste verbruik (er is geen productiestuklijst, verbruik 1)')
+            self._warn_load(source, (
+                f"Materiaal {parent}{f' ({name})' if name else ''} heeft {len(recipes)} stuklijsten; "
+                f"gerekend wordt met {which}, {_recipe_label(kept)}. Niet gebruikt: "
+                f"{'; '.join(_recipe_label(r) for r in recipes[1:])}."))
+        if dropped:
+            self.bom = [item for item in self.bom if id(item) not in dropped]
+        return dropped
+
     def _load_bom(self):
         df = pd.read_excel(self.excel_file, sheet_name='BOM')
         print(f"  BOM columns: {list(df.columns)}")
@@ -659,8 +763,10 @@ class DataLoader:
                 production_version=str(row.get('PV', '')) if pd.notna(row.get('PV')) else None,
                 component_uom=component_uom,
                 bill_of_material=str(row.get('Bill of Material', '')) if pd.notna(row.get('Bill of Material')) else None,
-                alternative_bom=str(row.get('Alternative BOM', '')) if pd.notna(row.get('Alternative BOM')) else None
+                alternative_bom=str(row.get('Alternative BOM', '')) if pd.notna(row.get('Alternative BOM')) else None,
+                bom_usage=_sap_code(row.get('BOM Usage')),
             ))
+        self._keep_one_bom_per_parent('BOM')
         print(f"  BOM: {len(self.bom)} items")
 
     def _load_machines(self):
@@ -824,6 +930,7 @@ class DataLoader:
         if period_columns:
             self.forecast_first_period = period_columns[0][1]
         unmatched = []
+        read_rows = []
         for _, row in df.iterrows():
             mn = self._norm_material(row.get('Material number', ''))
             if not mn or mn == 'nan':
@@ -838,6 +945,7 @@ class DataLoader:
                     except (ValueError, TypeError):
                         # Non-numeric (e.g. stray header row mistakenly in data) — skip
                         pass
+            read_rows.append((mn, fd))
             # Include material if it's in material master (even if all zeros for active ones)
             mat = self.materials.get(mn)
             if mat and not mat.is_active:
@@ -854,6 +962,17 @@ class DataLoader:
         if unmatched:
             print(f"  WARNING: {len(unmatched)} forecast row(s) match no material in the material "
                   f"master — that demand is NOT planned: {unmatched[:5]}")
+        # Reported, not refused: this reader's parsing is deliberately left as it is.
+        if not period_columns:
+            self._warn_load('Forecast', (
+                "Blad 'Forecast sheet' heeft geen maandkolommen (koppen zoals 2025/M10); "
+                "het plan heeft daardoor geen vraag."))
+        elif not read_rows:
+            self._warn_load('Forecast', (
+                "Blad 'Forecast sheet' heeft geen materiaalregels onder de kolom "
+                "'Material number'; het plan heeft daardoor geen vraag."))
+        self._record_forecast_summary('Forecast sheet', None, 'Material number',
+                                      [ps for _col, ps in period_columns], read_rows)
 
     def _load_stock_levels(self):
         df = pd.read_excel(self.excel_file, sheet_name='Stock level sheet')
@@ -898,16 +1017,24 @@ class DataLoader:
         df['Bill of Material'] = df['Bill of Material'].astype(str).str.zfill(8)
         print(f"  BOM (extract) columns: {list(df.columns)}")
         uom_col = self._find_bom_uom_column(df)
-        for _, row in df.iterrows():
+
+        def record(index, role, **details):
+            self._record_extract_row('bom', 'EXP_BOM', df.columns, index, role, **details)
+
+        read_rows = {}     # id(item) -> its row index, to mark a recipe that is not used
+        for index, row in df.iterrows():
             parent = str(row.get('Material', '')).strip()
             component = str(row.get('Component', '')).strip()
             if not parent or not component or parent == 'nan' or component == 'nan':
+                record(index, 'no_material')
                 continue
             plant = str(row.get('Plant', '')).strip()
             if self.config and self.config.site and plant and plant != self.config.site:
+                record(index, 'other_plant', plant=plant)
                 continue
             qty = row.get('BILLOFMATERIALITEMQUANTITY', 0)
             if pd.isna(qty) or qty == 0:
+                record(index, 'no_quantity', parent=parent, component=component)
                 continue
             header_qty = row.get('BOM Header Quantity in Base UoM', 1)
             if pd.isna(header_qty) or header_qty == 0:
@@ -924,8 +1051,21 @@ class DataLoader:
                 production_version=str(row.get('PV', '')) if pd.notna(row.get('PV')) else None,
                 component_uom=component_uom,
                 bill_of_material=str(row.get('Bill of Material', '')) if pd.notna(row.get('Bill of Material')) else None,
-                alternative_bom=str(row.get('Alternative BOM', '')) if pd.notna(row.get('Alternative BOM')) else None
+                alternative_bom=str(row.get('Alternative BOM', '')) if pd.notna(row.get('Alternative BOM')) else None,
+                bom_usage=_sap_code(row.get('BOM Usage')),
             ))
+            record(index, 'read', parent=parent, component=component, unit=component_uom,
+                   factor=uom_factor, coproduct=bool(is_coproduct),
+                   unit_column=str(uom_col) if uom_col is not None else None)
+            read_rows[id(self.bom[-1])] = int(index)
+        not_used = {read_rows[item_id]: (identity, kept)
+                    for item_id, (identity, kept) in self._keep_one_bom_per_parent('BOM').items()
+                    if item_id in read_rows}
+        # Recorded for the upload check only; reading does not depend on it.
+        for entry in ((getattr(self, 'extract_reading', None) or {}).get('bom') or {}).get('rows', []):
+            if entry.get('index') in not_used:
+                identity, kept = not_used[entry['index']]
+                entry.update(role='other_bom', usage=identity[0] or None, kept_usage=kept[0] or None)
         print(f"  BOM (extract): {len(self.bom)} items")
 
     def _load_routing_from_extract(self):
@@ -936,15 +1076,22 @@ class DataLoader:
         """
         df = pd.read_excel(self.extract_files['routing'], sheet_name='EXP_ROUTING', header=0)
         df['Material'] = df['Material'].astype(str)
-        for _, row in df.iterrows():
+
+        def record(index, role, **details):
+            self._record_extract_row('routing', 'EXP_ROUTING', df.columns, index, role, **details)
+
+        for index, row in df.iterrows():
             mat = str(row.get('Material', '')).strip()
             if not mat or mat == 'nan':
+                record(index, 'no_material')
                 continue
             wc = str(row.get('Work Center', '')).strip()
             if not wc:
+                record(index, 'no_work_center', material=mat)
                 continue
             plant = str(row.get('Plant', '')).strip()
             if self.config and self.config.site and plant and plant != self.config.site:
+                record(index, 'other_plant', plant=plant)
                 continue
             ri = RoutingItem(
                 plant=str(row.get('Plant', '')), material=mat,
@@ -955,6 +1102,7 @@ class DataLoader:
                 production_version=str(row.get('PV', '')) if pd.notna(row.get('PV')) else None
             )
             self.routing.setdefault(mat, []).append(ri)
+            record(index, 'read', material=mat, work_center=wc)
         print(f"  Routing (extract): {sum(len(v) for v in self.routing.values())} items")
 
     def _load_stock_from_extract(self):
@@ -965,18 +1113,36 @@ class DataLoader:
         """
         df = pd.read_excel(self.extract_files['stock'], sheet_name='SAPUI5 Export', header=0)
         df['Material'] = df['Material'].astype(str)
-        for _, row in df.iterrows():
+
+        def record(index, role, **details):
+            self._record_extract_row('stock', 'SAPUI5 Export', df.columns, index, role, **details)
+
+        first_row: Dict[str, int] = {}
+        for index, row in df.iterrows():
             mat = str(row.get('Material', '')).strip()
             if not mat or mat == 'nan':
+                record(index, 'no_material')
                 continue
             plant = str(row.get('Plant', '')).strip() if pd.notna(row.get('Plant')) else ''
             if self.config and self.config.site and plant and plant != self.config.site:
+                record(index, 'other_plant', plant=plant)
                 continue
-            total_qty = self._parse_sap_number(row.get('Unrestricted Stock'), 0, f"{mat} Unrestricted Stock")
-            total_value = self._parse_sap_number(row.get('Total Value'), 0, f"{mat} Total Value")
-            total_stock_qty = self._parse_sap_number(row.get('Total Stock'), 0, f"{mat} Total Stock")
-            value_unrestricted = self._parse_sap_number(row.get('Value of Unrestricted Stock'), 0,
-                                                       f"{mat} Value of Unrestricted Stock")
+            unreadable: List[str] = []
+
+            def number(column, row=row, mat=mat, unreadable=unreadable):
+                before = len(self.sap_number_warnings)
+                value = self._parse_sap_number(row.get(column), 0, f"{mat} {column}")
+                if len(self.sap_number_warnings) > before:
+                    unreadable.append(column)
+                return value
+
+            total_qty = number('Unrestricted Stock')
+            total_value = number('Total Value')
+            total_stock_qty = number('Total Stock')
+            value_unrestricted = number('Value of Unrestricted Stock')
+            record(index, 'read', material=mat, unreadable=unreadable,
+                   added_to=first_row.get(mat))
+            first_row.setdefault(mat, int(index))
 
             self.stock_levels[mat] = self.stock_levels.get(mat, 0) + total_qty
 
@@ -990,63 +1156,27 @@ class DataLoader:
         self._report_sap_number_warnings("SAPUI5 Export")
 
     def _load_forecast_from_extract(self):
-        """Load forecast data from extract file (S_OP_MST_Ankersmit_Forecast_extract), sheet 'Blad1'.
+        """Load the forecast from the monthly extract workbook.
 
-        Header is on row 5 (index 4). Column 'Product Number Name' contains
-        '<code> - <name>'; the material number is extracted as everything before
-        the first ' - '. Month columns follow the same 'YYYY/MM' + 'M' pattern
-        used by _load_forecasts().
+        The table is found by its content (modules/forecast_table.py): the
+        sheet, the header row and the material column may move or be renamed.
+        A workbook without a readable table raises ForecastLayoutError instead
+        of yielding an empty forecast. The rows are applied exactly as before:
+        an inactive material is skipped and a later row for the same material
+        replaces the earlier one.
         """
-        df_raw = pd.read_excel(self.extract_files['forecast'], sheet_name='Blad1', header=None)
-        anchor = self._find_anchor(df_raw)
-        if anchor:
-            r, c = anchor
-            # @ is een markering: de rij erna bevat de echte headers, twee rijen erna de data
-            headers = [str(h).strip() for h in df_raw.iloc[r + 1, c:].tolist()]
-            df = df_raw.iloc[r + 2:, c:].copy()
-            df.columns = headers
-            df = df.reset_index(drop=True)
-        else:
-            header_row = self._find_header_row(df_raw, 'Plant Name')
-            if header_row is None:
-                header_row = self._find_header_row(df_raw, 'Product Number Name')
-            if header_row is not None:
-                headers = [str(h).strip() for h in df_raw.iloc[header_row].tolist()]
-                df = df_raw.iloc[header_row + 1:].copy()
-                df.columns = headers
-                df = df.reset_index(drop=True)
-            else:
-                df = pd.read_excel(self.extract_files['forecast'], sheet_name='Blad1', header=4)
-        df.columns = [str(c).strip() for c in df.columns]
-        period_columns = []
-        for col in df.columns:
-            cs = str(col).strip()
-            if '/' in cs and 'M' in cs:
-                try:
-                    parts = cs.replace(' ', '').split('/')
-                    ps = f"{parts[0]}-{parts[1].replace('M', '').zfill(2)}"
-                    period_columns.append((col, ps))
-                except Exception:
-                    pass
+        from modules.forecast_table import label_name, read_forecast_workbook
+        # A sheet the planner chose at upload travels with the file paths, so
+        # every rebuild of the session reads the same sheet again.
+        chosen_sheet = self.extract_files.get(FORECAST_SHEET_KEY) or None
+        table = read_forecast_workbook(self.extract_files['forecast'], sheet=chosen_sheet)
+        period_columns = table.period_columns
         if period_columns:
             self.forecast_first_period = period_columns[0][1]
         if not hasattr(self, 'forecast_actuals_months'):
             self.forecast_actuals_months = len(period_columns)
-        for _, row in df.iterrows():
-            raw_name = str(row.get('Product Number Name', '')).strip()
-            if not raw_name or raw_name == 'nan':
-                continue
-            mn = raw_name.split(' - ')[0].strip()
-            if not mn:
-                continue
-            fd = {}
-            for col, ps in period_columns:
-                val = row.get(col)
-                if pd.notna(val):
-                    try:
-                        fd[ps] = float(val)
-                    except (ValueError, TypeError):
-                        pass
+        for row in table.rows:
+            mn, fd = row.code, row.values
             mat = self.materials.get(mn)
             if mat and not mat.is_active:
                 continue
@@ -1055,6 +1185,81 @@ class DataLoader:
             elif fd:
                 self.forecasts[mn] = fd
         print(f"  Forecasts (extract): {len(self.forecasts)} materials")
+
+        for message in table.warnings:
+            self._warn_load('Forecast', message)
+        # The reader does not know the master; a row it left out as a total
+        # may be a material here.
+        for label in table.totals_labels:
+            if label in self.materials:
+                self._warn_load('Forecast', (
+                    f"De regel '{label}' is als totaalregel overgeslagen, maar {label} is ook "
+                    f"een materiaalnummer in de masterdata. Schrijf een materiaal als "
+                    f"'<materiaalnummer> - <naam>'."))
+        blocking = [(item.as_refusal(), item.as_warning()) for item in table.blocking]
+        summary = self._record_forecast_summary(
+            table.sheet, table.header_row, table.material_header, table.periods,
+            [(row.code, row.values) for row in table.rows],
+            totals_skipped=table.totals_skipped, unreadable_cells=table.unreadable_cells,
+            sheet_chosen=chosen_sheet is not None,
+            names={row.code: label_name(row.label) for row in table.rows})
+        if self.materials and not summary['with_volume']:
+            examples = ', '.join(f"'{row.code}'" for row in table.rows[:3])
+            problem = (f"Geen enkel materiaal uit het forecastbestand is bekend en actief in de "
+                       f"masterdata én heeft een volume ({summary['materials']} materialen in het "
+                       f"bestand, bijvoorbeeld {examples}).")
+            fix = "Controleer of dit het forecastbestand van deze site is."
+            blocking.append((f"{problem} {fix}",
+                             f"{problem} Het plan heeft daardoor geen vraag. {fix}"))
+        self.forecast_blocking = [refusal for refusal, _warning in blocking]
+        for _refusal, warning in blocking:
+            self._warn_load('Forecast', warning)
+
+    def _record_forecast_summary(self, sheet, header_row, material_column, periods, read_rows,
+                                 totals_skipped=0, unreadable_cells=0, sheet_chosen=False,
+                                 names=None) -> dict:
+        """Summarise what the forecast reader took in, for the planner.
+
+        `read_rows` are the (material, values) pairs in file order, before the
+        master decided what is planned. Counts are per distinct material; a
+        material that occurs twice counts with its last row, as it is loaded.
+        `names` gives the name the file itself carries per material, if any.
+        """
+        last = {}
+        for code, values in read_rows:
+            last[code] = values
+        # Every material the file holds, planned or not: what the upload check
+        # shows the planner before a session exists.
+        self.forecast_file_rows = {code: {'name': (names or {}).get(code, ''), 'values': values}
+                                   for code, values in last.items()}
+        unknown = [c for c in last if c not in self.materials]
+        inactive = [c for c in last if c in self.materials and not self.materials[c].is_active]
+        planned = [c for c in last if c in self.materials and self.materials[c].is_active]
+        volume = {c: sum(values.values()) for c, values in last.items()}
+        distinct = list(dict.fromkeys(periods))
+        self.forecast_periods = distinct
+        self.forecast_summary = {
+            'sheet': sheet,
+            'header_row': header_row,
+            'material_column': material_column,
+            'months': len(distinct),
+            'first_period': min(distinct) if distinct else None,
+            'last_period': max(distinct) if distinct else None,
+            'materials': len(last),
+            'planned': len(planned),
+            'with_volume': sum(1 for c in planned if last[c]),
+            'unknown': len(unknown),
+            'inactive': len(inactive),
+            'volume_total': sum(volume.values()),
+            'volume_unplanned': sum(volume[c] for c in unknown + inactive),
+            'totals_skipped': totals_skipped,
+            'unreadable_cells': unreadable_cells,
+            # True when the planner named the sheet instead of the reader finding it.
+            'sheet_chosen': bool(sheet_chosen),
+        }
+        from modules.forecast_table import summary_text
+        self.forecast_summary['text'] = summary_text(self.forecast_summary)
+        return self.forecast_summary
 
     def _load_safety_stock(self):
         df = pd.read_excel(self.excel_file, sheet_name='Safety stock')

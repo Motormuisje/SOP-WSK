@@ -6,9 +6,24 @@ Aux Column 1: Average demand over actuals period (HISTORICAL - before planning m
 Aux Column 2: Average demand over forecast period (FUTURE - planning horizon)
 """
 
-from typing import Dict, List
+from typing import Dict, List, Sequence
 from modules.models import PlanningRow, LineType
 from modules.data_loader import DataLoader
+
+
+def uncovered_warning(uncovered: Sequence[str], periods_count: int,
+                      file_periods: Sequence[str]) -> str:
+    """The load warning for planning months that have no column in the forecast file.
+
+    One wording for the planning engine, which gives it at every calculation,
+    and for the upload check, which records it as seen once the planner has
+    ticked those months off.
+    """
+    shown = ', '.join(uncovered[:6]) + (' ...' if len(uncovered) > 6 else '')
+    return (f"Het forecastbestand heeft geen kolom voor {len(uncovered)} van de "
+            f"{periods_count} planningsmaanden ({shown}); het bestand loopt van "
+            f"{min(file_periods)} t/m {max(file_periods)}. Voor die maanden rekent het plan met "
+            f"forecast 0.")
 
 
 def apply_forecast_defaults(rows, forecasts, config):
@@ -192,6 +207,38 @@ class ForecastEngine:
 
         # FIX 7: return exact float values; #,##0 formatting applied in Excel writer
         return aux_1, aux_2, ordered_vals
+
+    def uncovered_periods(self) -> List[str]:
+        """Planning periods whose forecast month has no column in the loaded file.
+
+        Such a period reads 0 for every material (see _calculate_aux_columns):
+        the file is too short or belongs to another month. Empty when the
+        loader recorded no month columns.
+        """
+        columns = set(getattr(self.data, 'forecast_periods', None) or [])
+        if not columns or not self.periods:
+            return []
+        sources = self.source_months(
+            self.periods, getattr(self.data.config, 'forecast_align_to_month', True),
+            getattr(self.data, 'forecast_first_period', None), self.months_actuals)
+        return [period for period, source in zip(self.periods, sources) if source not in columns]
+
+    @classmethod
+    def source_months(cls, periods: List[str], aligned: bool, first_period,
+                      months_actuals: int) -> List[str]:
+        """The month of the forecast file that each planning period reads.
+
+        Mirrors _calculate_aux_columns: with month alignment a period reads its
+        own month; without it, period i reads the column months_actuals + 1 + i
+        places after the first column of the file. Empty when that position
+        cannot be told (no first column recorded).
+        """
+        if aligned:
+            return list(periods)
+        if not first_period:
+            return []
+        anchor = cls._offset_period(first_period, months_actuals + 1)
+        return [cls._offset_period(anchor, i) for i in range(len(periods))]
 
     def get_forecast(self, material: str, period: str) -> float:
         return self.results.get(material, {}).get(period, 0.0)

@@ -22,7 +22,7 @@ try:
     from modules.inventory_quality_engine import InventoryQualityEngine as _IQEngine
 except ImportError:
     _IQEngine = None
-from modules.forecast_engine import ForecastEngine
+from modules.forecast_engine import ForecastEngine, uncovered_warning
 from modules.bom_engine import BOMEngine
 from modules.inventory_engine import InventoryEngine
 from modules.capacity_engine import CapacityEngine
@@ -189,6 +189,10 @@ class PlanningEngine:
         forecast_months = self.months_forecast if (self.months_forecast or 0) > 0 else self.data.config.forecast_months
         print(f"  >> USING: actuals_months={actuals_months}, forecast_months={forecast_months}")
         forecast_engine = ForecastEngine(self.data, actuals_months, forecast_months)
+        _uncovered = forecast_engine.uncovered_periods()
+        if _uncovered and hasattr(self.data, '_warn_load'):
+            self.data._warn_load('Forecast', uncovered_warning(
+                _uncovered, len(self.data.periods), self.data.forecast_periods))
         forecast_rows = forecast_engine.calculate()
         self.results[LineType.DEMAND_FORECAST.value] = forecast_rows
         forecasts = forecast_engine.get_all_forecasts()
