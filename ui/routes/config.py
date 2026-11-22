@@ -454,17 +454,34 @@ def create_config_blueprint(
         change, so baseline, replay and downstream values stay consistent.
         """
         from ui import uom_store
-        data = request.get_json() or {}
+        try:
+            data = request.get_json(silent=True)
+        except RecursionError:          # thousands of nested brackets
+            data = None
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Niet bewaard: het verzoek is geen JSON-object met beslissingen.',
+                            'saved': False}), 400
         decisions = data.get('decisions') or []
         if not isinstance(decisions, list):
             return jsonify({'error': 'decisions must be a list'}), 400
+        # A decision the store cannot apply would be skipped while the answer
+        # says 'saved': refuse the batch instead and name what is wrong (UE-09).
+        problems = uom_store.decision_problems(decisions)
+        if problems:
+            return jsonify({'error': 'Niet bewaard: ' + ' '.join(problems), 'saved': False,
+                            'problems': problems}), 400
 
         before = uom_store.get_confirmed_overrides()
         # 'saved' tells the page what happened to the decisions whatever the
         # status: a failure before they were written saved nothing, one after
         # (the rebuild) leaves them saved (N49).
+        # Written under the rebuild lock: an apply of a reviewed instance holds it
+        # from its check to its stored result, so a decision never lands halfway
+        # through one (it waits, and the next check sees it).
+        from ui.locks import engine_rebuild_lock
         try:
-            uom_store.record_decisions(decisions)
+            with engine_rebuild_lock:
+                uom_store.record_decisions(decisions)
         except Exception as exc:
             return jsonify({'error': f'De beslissing is niet opgeslagen: {exc}', 'saved': False}), 500
         after = uom_store.get_confirmed_overrides()

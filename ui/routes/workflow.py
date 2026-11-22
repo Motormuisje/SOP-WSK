@@ -1,7 +1,10 @@
 """Top-level UI, upload, and calculation routes."""
 
 import contextlib
+import copy
+import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -18,6 +21,9 @@ from flask import Blueprint, jsonify, render_template, request
 from werkzeug.utils import secure_filename
 
 from modules.data_loader import FORECAST_SHEET_KEY
+from modules.forecast_adjustments import ADJUSTMENTS_KEY, AdjustmentError, Adjustments
+from modules.forecast_adjustments import parse_json as parse_adjustments
+from modules.forecast_adjustments import parse as parse_adjustments_payload
 from modules.forecast_table import ForecastLayoutError, forecast_workbook_view, load_sheets
 from modules.planning_engine import PlanningEngine
 from ui import upload_check
@@ -129,6 +135,96 @@ def create_workflow_blueprint(
             return jsonify({'error': 'Ongeldig kenmerk van de upload (commit_id).'}), 400
         return jsonify(_settle_commit(commit_id, open_commits, sessions, get_active))
 
+    @bp.route('/api/upload/review', methods=['POST'])
+    def review_upload():
+        """The check of an instance that exists, read again from its own files.
+
+        Stores nothing. With `forecast_adjustments` in the request the check
+        reads with those (the planner adjusting in the check), otherwise with
+        the instance's own (docs/wizard-aanpassingen.md, Controle openen).
+        """
+        data = _json_object()
+        found = _review_session(sessions, data.get('session_id'))
+        if not isinstance(found, dict):
+            return found
+        try:
+            upload = _review_upload(found, data, global_config)
+            check = _review_check(upload, found, global_config)
+        except AdjustmentError as exc:
+            return jsonify({'error': str(exc), 'error_kind': 'adjustments'}), 400
+        except Exception as exc:
+            return jsonify(classify_upload_exception(exc, 'controle van de instantie')), 400
+        return jsonify({'preview': check, 'review': _review_info(found)})
+
+    @bp.route('/api/upload/review/sheet', methods=['POST'])
+    def review_sheet():
+        """The cells of one of the instance's own files, for a tab of its check.
+
+        The review counterpart of /api/upload/sheet: the page has no file of its
+        own to send, the instance's stored one is read. Stores nothing.
+        """
+        role = request.form.get('role') or ''
+        if role not in _EXTRACT_ROLES:
+            return jsonify({'error': f'Onbekend bestand {role!r}.'}), 400
+        found = _review_session(sessions, request.form.get('session_id'))
+        if not isinstance(found, dict):
+            return found
+        try:
+            sheets = load_sheets(found['extract_files'][role])
+        except Exception as exc:
+            return jsonify({'error': f'Het bestand kan niet worden getoond: {exc}'}), 400
+        return jsonify({'grids': [upload_check.sheet_grid(sheet, upload_check.VIEW_MAX_CELLS_ALONE)
+                                  for sheet in sheets]})
+
+    @bp.route('/api/upload/review/apply', methods=['POST'])
+    def apply_review():
+        """Store what the planner changed in the check of an instance, all or nothing.
+
+        Goes ahead only when the check of this request is the one approved
+        (`approved`) and the instance is as it was when its check was opened
+        (`state`). A calculated instance is calculated again with its plan
+        edits; the edits that no longer apply are named in the answer.
+        """
+        data = _json_object()
+        from ui import uom_store
+        from ui.locks import engine_rebuild_lock
+        # One critical section from the state check to the stored result: two
+        # applies of the same opened check cannot both pass the check and then
+        # overwrite each other.
+        with engine_rebuild_lock:
+            found = _review_session(sessions, data.get('session_id'))
+            if not isinstance(found, dict):
+                return found
+            if data.get('state') != _review_state(found):
+                return jsonify({'error': _REVIEW_CHANGED, 'error_kind': 'instance_changed'}), 409
+            generation = uom_store.generation()
+            try:
+                upload = _review_upload(found, data, global_config)
+                check = _review_check(upload, found, global_config)
+            except AdjustmentError as exc:
+                return jsonify({'error': str(exc), 'error_kind': 'adjustments'}), 400
+            except Exception as exc:
+                return jsonify(classify_upload_exception(exc, 'controle van de instantie')), 400
+            if check['digest'] != (data.get('approved') or ''):
+                return jsonify({'error': _PREVIEW_CHANGED, 'error_kind': 'preview_changed',
+                                'preview': check}), 409
+            if not check['accepted']:
+                return jsonify({'error': ' '.join(check['refusals']), 'error_kind': 'refused',
+                                'preview': check}), 400
+            try:
+                outcome = _apply_review(found, upload, global_config, install_clean_engine_baseline,
+                                        replay_pending_edits, save_sessions_to_disk, app_context,
+                                        lambda: uom_store.generation() != generation)
+            except _DependencyChanged:
+                return jsonify({'error': _DEPENDENCY_CHANGED, 'error_kind': 'dependency_changed'}), 409
+            except Exception as exc:
+                import traceback
+                print(f'[review-apply] {traceback.format_exc()}')
+                return jsonify({'error': f'Niets gewijzigd: de instantie kon niet opnieuw worden '
+                                         f'berekend ({exc}).', 'error_kind': 'apply_failed'}), 500
+            return jsonify(dict(outcome, success=True, session_id=found['id'],
+                                review=_review_info(found)))
+
     @bp.route('/api/calculate', methods=['POST'])
     def run_calculations():
         sess, _ = get_active()
@@ -236,6 +332,219 @@ def create_workflow_blueprint(
             })
 
     return bp
+
+
+_REVIEW_CHANGED = ('De instantie is gewijzigd sinds deze controle werd geopend (bijvoorbeeld in '
+                   'een ander venster). Er is niets opgeslagen; open de controle opnieuw.')
+_DEPENDENCY_CHANGED = ('Terwijl de instantie opnieuw werd berekend, is een beslissing over eenheden '
+                       'gewijzigd. Er is niets opgeslagen; controleer opnieuw en pas dan toe.')
+# What a review rests on, besides its files: a change to any of these in
+# another window makes an opened check stale.
+_REVIEW_STATE_KEYS = ('extract_files', 'parameters', 'pending_edits', 'machine_overrides',
+                      'value_aux_overrides')
+
+
+class _DependencyChanged(Exception):
+    """A unit decision changed while an apply was being built."""
+_EXTRACT_ROLES = ('bom', 'routing', 'stock', 'forecast')
+
+
+def _review_session(sessions, session_id):
+    """The session to review, or the refusal (a response) when there is none to review."""
+    sess = sessions.get(session_id) if isinstance(session_id, str) else None
+    if sess is None:
+        return jsonify({'error': 'Deze instantie bestaat niet (meer).', 'error_kind': 'unknown_session'}), 404
+    extract_files = sess.get('extract_files') or {}
+    if not all(extract_files.get(role) for role in _EXTRACT_ROLES):
+        return jsonify({'error': ('Deze instantie is gemaakt uit een volledig werkboek (Single File); '
+                                  'daarvoor bestaat geen controle.'), 'error_kind': 'no_check'}), 400
+    missing = [role for role in _EXTRACT_ROLES if not Path(extract_files[role]).is_file()]
+    if missing:
+        names = ', '.join(f'{role} ({Path(extract_files[role]).name})' for role in missing)
+        return jsonify({'error': f'Bestand(en) van deze instantie ontbreken: {names}. Er is niets '
+                                 f'gewijzigd.', 'error_kind': 'files_missing'}), 400
+    return sess
+
+
+def _review_state(sess) -> str:
+    """What the instance rests on now: its files, sheet and adjustments, its parameters,
+    plan edits and overrides. Another window that changed any of it makes a check stale."""
+    canonical = json.dumps({key: sess.get(key) for key in _REVIEW_STATE_KEYS}, sort_keys=True,
+                           ensure_ascii=True, default=str)
+    return hashlib.sha256(canonical.encode('ascii')).hexdigest()
+
+
+def _json_object() -> dict:
+    """The request's JSON object; {} for none, for malformed JSON and for JSON that is no
+    object. Thousands of nested brackets make the json module raise RecursionError, which
+    get_json(silent=True) does not catch: that too is no object, not a server error."""
+    try:
+        data = request.get_json(silent=True)
+    except RecursionError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _review_info(sess) -> dict:
+    return {'session_id': sess['id'], 'name': sess.get('custom_name') or sess.get('filename'),
+            'calculated': sess.get('parameters') is not None, 'state': _review_state(sess)}
+
+
+def _review_sheet(extract_files, forecast_path):
+    """The sheet an instance's forecast is read from: chosen at upload, the sheet of its
+    adjustments, or the one the reader takes by itself. None when it cannot be told."""
+    if extract_files.get(FORECAST_SHEET_KEY):
+        return extract_files[FORECAST_SHEET_KEY]
+    stored = extract_files.get(ADJUSTMENTS_KEY) or {}
+    if stored.get('sheet'):
+        return stored['sheet']
+    try:
+        from modules.forecast_table import read_forecast_workbook
+        return read_forecast_workbook(forecast_path).sheet
+    except Exception:
+        return None
+
+
+def _review_params(sess):
+    params = sess.get('parameters') or {}
+    meta = sess.get('metadata') or {}
+    month = str(params.get('planning_month') or meta.get('planning_month') or '').replace('/', '-')[:7]
+
+    def number(key):
+        value = params.get(key, meta.get(key))
+        try:
+            return int(value) if value not in (None, '') else None
+        except (TypeError, ValueError):
+            return None
+    return month, number('months_actuals'), number('months_forecast')
+
+
+def _review_upload(sess, data, global_config) -> '_MultiUpload':
+    """The instance's own files, read the way an upload of them would be read."""
+    from ui.master_source import resolve_for_session
+    extract_files = sess['extract_files']
+    paths = {role: extract_files[role] for role in _EXTRACT_ROLES}
+    folder = Path(paths['forecast']).parent
+    if ADJUSTMENTS_KEY in data:
+        adjustments = parse_adjustments_payload(data.get(ADJUSTMENTS_KEY))
+    else:
+        adjustments = parse_adjustments_payload(extract_files.get(ADJUSTMENTS_KEY))
+    sheet = extract_files.get(FORECAST_SHEET_KEY) or None
+    if adjustments and not adjustments.file_sha256:
+        adjustments = adjustments.bound_to(sheet, upload_check.file_sha256(paths['forecast']))
+    if adjustments:
+        effective = _review_sheet(extract_files, paths['forecast'])
+        if effective is None:
+            raise AdjustmentError(
+                'Het blad waarvan deze instantie haar forecast leest, is niet vast te stellen; '
+                'aanpassen kan daarom niet in deze controle. Laad de bestanden opnieuw.')
+        if adjustments.sheet not in (None, effective):
+            raise AdjustmentError(
+                f"In de controle van een instantie staat het blad vast: de forecast komt van blad "
+                f"'{effective}', de aanpassingen zijn gemaakt op blad '{adjustments.sheet}'.")
+    month, actuals, horizon = _review_params(sess)
+    return _MultiUpload(
+        staging=folder, out_upload_dir=folder.parent, folder=folder,
+        src=resolve_for_session(sess), preview=True, approved='', forecast_sheet=sheet,
+        requested_name=None, requested_planning_month=month, requested_actuals=actuals,
+        requested_forecast=horizon, staged_paths=dict(paths), saved_paths=dict(paths),
+        sent=[(role, Path(path).name, path) for role, path in paths.items()],
+        global_config=global_config, adjustments=adjustments)
+
+
+def _review_check(upload, sess, global_config) -> dict:
+    """The check of the instance's files, with the configuration a rebuild of it uses."""
+    from modules.data_loader import DataLoader
+    from ui.engine_rebuild import get_session_config_overrides
+    if upload.src is None:
+        raise ValueError(NO_MASTER_ERROR)
+    upload.config_overrides = get_session_config_overrides(sess, global_config)
+    files = upload_check.describe_files(upload.sent)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            loader = DataLoader(
+                excel_file=upload.src.file_path,
+                extract_files=upload_check.session_extract_files(
+                    upload.staged_paths, upload.forecast_sheet, upload.adjustments_payload),
+                config_overrides=upload.config_overrides,
+                master_data=upload.src.master_data)
+            loader.load_all()
+    except ForecastLayoutError as exc:
+        sheets, options, _table = _forecast_workbook(upload)
+        return upload_check.build_check(
+            files=files, refusals=[str(exc)], staging=upload.staging,
+            forecast_sheet=upload.forecast_sheet, sheets=options,
+            view=upload_check.forecast_view(sheets), master=upload.master_identity(),
+            adjustments=upload.adjustments)
+    blocking = list(getattr(loader, 'forecast_blocking', None) or [])
+    missing = _missing_required_loader_data(loader)
+    params = _upload_planning_params(loader, upload.requested_planning_month,
+                                     upload.requested_actuals, upload.requested_forecast,
+                                     global_config)
+    return _build_check(upload, loader, files, blocking, missing, params)
+
+
+def _session_snapshot(sess) -> dict:
+    """A copy of the session that a failed apply restores: deep, except the engine
+    objects, which an apply replaces and never changes."""
+    snapshot = {}
+    for key, value in sess.items():
+        if key in ('engine', 'clean_engine'):
+            snapshot[key] = value
+            continue
+        try:
+            snapshot[key] = copy.deepcopy(value)
+        except Exception:
+            snapshot[key] = value
+    return snapshot
+
+
+def _apply_review(sess, upload, global_config, install_clean_engine_baseline,
+                  replay_pending_edits, save_sessions_to_disk, app_context,
+                  dependency_changed=lambda: False) -> dict:
+    """Give the instance the reading of `upload`; calculate it again when it was calculated.
+
+    The new engine is built before the instance changes. What changes after
+    that (its files, baseline, plan edits replayed, the store on disk) is
+    undone when any of it fails: the instance is then as it was.
+    """
+    from ui.engine_rebuild import build_clean_engine_for_session
+    from ui.locks import engine_rebuild_lock
+    new_files = dict(sess['extract_files'])
+    new_files.pop(ADJUSTMENTS_KEY, None)
+    if upload.adjustments_payload:
+        new_files[ADJUSTMENTS_KEY] = upload.adjustments_payload
+    if new_files == sess['extract_files']:
+        return {'changed': False, 'calculated': sess.get('parameters') is not None,
+                'skipped_edits': []}
+    with engine_rebuild_lock:
+        calculated = sess.get('parameters') is not None
+        snapshot = _session_snapshot(sess)
+        engine = None
+        if calculated:
+            # Built from copies: whatever the build touches is not the live session.
+            trial = _session_snapshot(sess)
+            trial['extract_files'] = new_files
+            engine = build_clean_engine_for_session(trial, global_config)
+            if engine is None:
+                raise ValueError('de instantie heeft geen masterdata of parameters om mee te rekenen')
+        if dependency_changed():
+            raise _DependencyChanged()
+        try:
+            # A new dict: a duplicated instance shares the old one and keeps it.
+            sess['extract_files'] = new_files
+            skipped = []
+            if engine is not None:
+                install_clean_engine_baseline(sess, engine, clear_machine_overrides=False)
+                with app_context():
+                    skipped = replay_pending_edits(sess, engine) or []
+                sess['engine'] = engine
+            save_sessions_to_disk()
+        except Exception:
+            sess.clear()
+            sess.update(snapshot)
+            raise
+    return {'changed': True, 'calculated': calculated, 'skipped_edits': list(skipped)}
 
 
 def _session_payload(
@@ -366,6 +675,13 @@ class _MultiUpload:
     # at most, by which the page can ask what became of it ('' for a client
     # that sends none: such an upload is stored as it always was).
     commit_id: str = ''
+    # What the planner adjusted in the reading of the forecast, bound to the
+    # staged forecast file once it is there (docs/wizard-aanpassingen.md).
+    adjustments: Adjustments = field(default_factory=Adjustments)
+
+    @property
+    def adjustments_payload(self) -> Optional[dict]:
+        return self.adjustments.to_payload()
 
     def master_identity(self) -> dict:
         return upload_check.master_identity(self.src, self.config_overrides)
@@ -405,6 +721,10 @@ def _upload_multi_file(out_upload_dir, requested_name, requested_planning_month,
     commit_id = (request.form.get('commit_id') or '').strip()
     if commit_id and not _COMMIT_ID.fullmatch(commit_id):
         return jsonify({'error': 'Ongeldig kenmerk van de upload (commit_id).'}), 400
+    try:
+        adjustments = parse_adjustments(request.form.get(ADJUSTMENTS_KEY))
+    except AdjustmentError as exc:
+        return jsonify({'error': str(exc), 'error_kind': 'adjustments'}), 400
 
     _sweep_stale_staging(out_upload_dir)
     # The four files are read from a staging folder first and only moved into
@@ -426,6 +746,7 @@ def _upload_multi_file(out_upload_dir, requested_name, requested_planning_month,
         requested_forecast=requested_forecast,
         global_config=global_config,
         commit_id=commit_id,
+        adjustments=adjustments,
     )
     with _live_lock:
         _live_staging.add(str(upload.staging))
@@ -533,6 +854,11 @@ def _read_and_decide(upload, services):
     refused = _stage_files(upload, services)
     if refused is not None:
         return refused
+    if upload.adjustments and not upload.adjustments.file_sha256:
+        # Bound to the file they are first applied to: the same adjustments are
+        # never read against another forecast file (the reader refuses that).
+        upload.adjustments = upload.adjustments.bound_to(
+            upload.forecast_sheet, upload_check.file_sha256(upload.staged_paths['forecast']))
 
     try:
         files = upload_check.describe_files(upload.sent) if upload.checking else []
@@ -546,7 +872,7 @@ def _read_and_decide(upload, services):
                 files=files, refusals=[str(exc)], staging=upload.staging,
                 forecast_sheet=upload.forecast_sheet, sheets=options,
                 view=upload_check.forecast_view(sheets),
-                master=upload.master_identity())
+                master=upload.master_identity(), adjustments=upload.adjustments)
             return _answer_refused_check(check, upload, str(exc), 'forecast_layout')
         import traceback
         print(f'[upload-multi] load error: {traceback.format_exc()}')
@@ -609,7 +935,8 @@ def _load_staged(upload, services):
         loader = DataLoader(
             excel_file=upload.src.file_path,
             extract_files=upload_check.session_extract_files(upload.staged_paths,
-                                                             upload.forecast_sheet),
+                                                             upload.forecast_sheet,
+                                                             upload.adjustments_payload),
             config_overrides=upload.config_overrides,
             master_data=upload.src.master_data,
         )
@@ -706,7 +1033,8 @@ def _forecast_workbook(upload):
     without this view.
     """
     try:
-        return forecast_workbook_view(upload.staged_paths['forecast'], upload.forecast_sheet)
+        return forecast_workbook_view(upload.staged_paths['forecast'], upload.forecast_sheet,
+                                      upload.adjustments)
     except Exception:
         return [], [], None
 
@@ -715,6 +1043,13 @@ def _build_check(upload, loader, files, blocking, missing, params):
     """The check for a set the loader could read (see ui/upload_check.py)."""
     planning_month, months_actuals, months_forecast = params
     refusals = list(blocking)
+    extracts, uom = _extract_views(loader)
+    if uom['open']:
+        # The page waits for every unit decision before OK; so does the server,
+        # for whoever approves without the page (a script, an old page).
+        names = ', '.join(sorted(uom['open'])[:8])
+        refusals.append(f"Beslis eerst over de eenheid van {len(uom['open'])} component(en) in de "
+                        f"BOM: {names}.")
     if missing:
         refusals.append(upload_check.missing_data_refusal(missing))
     planning = None
@@ -724,14 +1059,13 @@ def _build_check(upload, loader, files, blocking, missing, params):
             months_forecast)
         refusals.extend(planning_refusals)
     sheets, options, table = _forecast_workbook(upload)
-    extracts, uom = _extract_views(loader)
     return upload_check.build_check(
         files=files, refusals=refusals, staging=upload.staging,
         forecast_sheet=upload.forecast_sheet, sheets=options, loader=loader,
         planning=planning, view=upload_check.forecast_view(sheets, table, loader, planning),
         extracts=extracts, uom=uom,
         warnings=_upload_warnings(upload, loader),
-        master=upload.master_identity())
+        master=upload.master_identity(), adjustments=upload.adjustments)
 
 
 def _extract_views(loader):
@@ -742,7 +1076,7 @@ def _extract_views(loader):
     carries nor waits for three workbooks the planner may not look at.
     """
     from ui import uom_store
-    uom = upload_check.uom_state(loader, uom_store.get_dismissed())
+    uom = upload_check.uom_state(loader, uom_store.get_dismissed(), uom_store.get_notes())
     views = {kind: upload_check.extract_view(kind, None, loader, uom)
              for kind in ('bom', 'routing', 'stock')}
     return views, uom
@@ -800,7 +1134,8 @@ def _commit_multi_file(upload, loader, params, services, check=None):
         loader,
         planning_month,
         extract_files=upload_check.session_extract_files(upload.saved_paths,
-                                                         upload.forecast_sheet),
+                                                         upload.forecast_sheet,
+                                                         upload.adjustments_payload),
         months_actuals=months_actuals,
         months_forecast=months_forecast,
         upload_commit_id=upload.commit_id or None,

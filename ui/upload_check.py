@@ -16,6 +16,7 @@ the month mapping comes from the forecast engine, the periods from the
 planning configuration and the volumes from what the loader read.
 """
 
+import copy
 import dataclasses
 import hashlib
 import json
@@ -25,8 +26,9 @@ from datetime import date, datetime, time
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from modules.data_loader import FORECAST_SHEET_KEY
+from modules.forecast_adjustments import ADJUSTMENTS_KEY
 from modules.forecast_engine import ForecastEngine, uncovered_warning
-from modules.forecast_table import CellError, label_name
+from modules.forecast_table import READER_VERSION, CellError, label_name
 
 # Materials that are not planned are listed up to this many; the rest is
 # reported as a count and a volume, never dropped without a word.
@@ -259,8 +261,13 @@ def reading_view(table, loader, planning: Optional[dict]) -> dict:
     by_row = {row.excel_row: row for row in table.rows}
     last_row = {row.code: row.excel_row for row in table.rows}
     rows = []
+    combined_into = getattr(table, 'combined_rows', None) or {}
     for excel_row, role in sorted(table.row_roles.items()):
         entry = {'row': excel_row, 'role': role}
+        if role == 'combined' and combined_into.get(excel_row) in by_row:
+            # Added to the first row of its material: that row names it.
+            into = by_row[combined_into[excel_row]]
+            entry.update(code=into.code, name=label_name(into.label), by=into.excel_row)
         material = by_row.get(excel_row) if role == 'material' else None
         if material is not None:
             entry.update(code=material.code, name=label_name(material.label))
@@ -434,19 +441,30 @@ def _placed_on(sheet, kind: str, record: dict) -> bool:
     return True
 
 
-def uom_state(loader, dismissed) -> dict:
+def uom_state(loader, dismissed, notes: Optional[dict] = None) -> dict:
     """The unit check of the BOM as the planner has to decide it.
 
     `open`: suspects without a decision, with what converting would do;
     `applied`: confirmed factors that were applied ({component: factor});
+    `dismissed`: suspects the planner said were right as they are;
+    `notes`: for the decided components of this BOM, the unit's label, who
+    decided and when (ui/uom_store.py), so that a decision can be judged and
+    taken back in the check (docs/wizard-aanpassingen.md UE-07);
     `double`: components that end up implausibly small after their factor.
     """
-    open_suspects = [s.to_dict() for s in (getattr(loader, 'uom_suspects', None) or [])
-                     if not dismissed.get(s.component_material)]
+    notes = notes or {}
+    suspects = [s.to_dict() for s in (getattr(loader, 'uom_suspects', None) or [])]
+    open_suspects = [s for s in suspects if not dismissed.get(s['component_material'])]
+    dismissed_here = [s for s in suspects if dismissed.get(s['component_material'])]
+    applied = {component: factor for component, factor, rows
+               in (getattr(loader, 'uom_overrides_applied', None) or []) if rows}
+    decided = set(applied) | {s['component_material'] for s in dismissed_here}
     return {
         'open': {s['component_material']: s for s in open_suspects},
-        'applied': {component: factor for component, factor, rows
-                    in (getattr(loader, 'uom_overrides_applied', None) or []) if rows},
+        'applied': applied,
+        'dismissed': dismissed_here,
+        'notes': {component: dict(notes[component]) for component in sorted(decided)
+                  if component in notes},
         'double': list(getattr(loader, 'uom_double_warnings', None) or []),
         'recipe_warnings': [w.to_dict() for w in (getattr(loader, 'uom_recipe_warnings', None) or [])],
     }
@@ -473,6 +491,7 @@ def uom_payload(uom: Optional[dict]) -> Optional[dict]:
     if uom is None:
         return None
     return {'open': list(uom['open'].values()), 'applied': dict(uom['applied']),
+            'dismissed': list(uom.get('dismissed') or []), 'notes': dict(uom.get('notes') or {}),
             'double': list(uom['double']), 'recipe_warnings': list(uom['recipe_warnings'])}
 
 
@@ -593,10 +612,13 @@ def _fingerprint(check: dict) -> dict:
     master = check.get('master') or {}
     uom = check.get('uom') or {}
     return {
+        'reader': READER_VERSION,
         'accepted': check['accepted'],
         'refusals': check['refusals'],
         'files': [[item['role'], item['filename'], item['sha256']] for item in check['files']],
         'sheet': check.get('forecast_sheet'),
+        # The planner's adjustments of the forecast, without the lines shown for them.
+        'adjustments': _adjustments_fingerprint(check.get('forecast_adjustments')),
         'counts': check.get('counts'),
         'summary': forecast.get('summary'),
         'months': forecast.get('months'),
@@ -614,6 +636,14 @@ def _fingerprint(check: dict) -> dict:
     }
 
 
+def _adjustments_fingerprint(view: Optional[dict]):
+    if not view:
+        return None
+    return {'sheet': view.get('sheet'), 'file_sha256': view.get('file_sha256'),
+            'items': [{key: value for key, value in item.items() if key != 'text'}
+                      for item in view.get('items') or []]}
+
+
 def digest_of(check: dict) -> str:
     canonical = json.dumps(_fingerprint(check), sort_keys=True, ensure_ascii=True,
                            separators=(',', ':'), default=str)
@@ -624,7 +654,8 @@ def build_check(*, files: List[dict], refusals: List[str], staging, forecast_she
                 sheets: Optional[List[dict]] = None, loader=None, planning: Optional[dict] = None,
                 warnings: Sequence[dict] = (),
                 master: Optional[dict] = None, view: Optional[dict] = None,
-                extracts: Optional[dict] = None, uom: Optional[dict] = None) -> dict:
+                extracts: Optional[dict] = None, uom: Optional[dict] = None,
+                adjustments=None) -> dict:
     """Put a check together and stamp it with its digest.
 
     Without `loader` the reading stopped before it was complete (the forecast
@@ -636,6 +667,7 @@ def build_check(*, files: List[dict], refusals: List[str], staging, forecast_she
         'refusals': [without_path(text, staging) for text in refusals],
         'files': files,
         'forecast_sheet': forecast_sheet,
+        'forecast_adjustments': adjustments_view(adjustments),
         'sheets': list(sheets or []),
         'warnings': [{'source': item['source'], 'message': without_path(item['message'], staging)}
                      for item in warnings],
@@ -657,9 +689,23 @@ def build_check(*, files: List[dict], refusals: List[str], staging, forecast_she
     return check
 
 
-def session_extract_files(saved_paths: Dict[str, str], forecast_sheet: Optional[str]) -> dict:
-    """The dict a session stores: the four paths plus the planner's sheet choice."""
+def session_extract_files(saved_paths: Dict[str, str], forecast_sheet: Optional[str],
+                          adjustments: Optional[dict] = None) -> dict:
+    """The dict a session stores: the four paths plus the planner's sheet choice and
+    the adjustments of the forecast (modules/forecast_adjustments.py), as payload."""
     extract_files = dict(saved_paths)
     if forecast_sheet:
         extract_files[FORECAST_SHEET_KEY] = forecast_sheet
+    if adjustments:
+        extract_files[ADJUSTMENTS_KEY] = copy.deepcopy(adjustments)
     return extract_files
+
+
+def adjustments_view(adjustments) -> Optional[dict]:
+    """The adjustments as the check carries them: the payload, with one line per item."""
+    payload = adjustments.to_payload() if adjustments else None
+    if payload is None:
+        return None
+    for item, entry in zip(adjustments.items, payload['items']):
+        entry['text'] = item.describe()
+    return payload
