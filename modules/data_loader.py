@@ -1204,24 +1204,69 @@ class DataLoader:
                     f"De regel '{label}' is als totaalregel overgeslagen, maar {label} is ook "
                     f"een materiaalnummer in de masterdata. Schrijf een materiaal als "
                     f"'<materiaalnummer> - <naam>'."))
-        blocking = [(item.as_refusal(), item.as_warning()) for item in table.blocking]
-        summary = self._record_forecast_summary(
+        # What the reader refuses in the file itself, apart from what depends on
+        # the master (that is decided again when the app master comes over a
+        # workbook: _refresh_forecast_blocking).
+        self._forecast_file_blocking = [(item.as_refusal(), item.as_warning())
+                                        for item in table.blocking]
+        self._forecast_examples = [row.code for row in table.rows[:3]]
+        self._record_forecast_summary(
             table.sheet, table.header_row, table.material_header, table.periods,
             [(row.code, row.values) for row in table.rows],
             totals_skipped=table.totals_skipped, unreadable_cells=table.unreadable_cells,
             sheet_chosen=chosen_sheet is not None,
             names={row.code: label_name(row.label) for row in table.rows})
-        if self.materials and not summary['with_volume']:
-            examples = ', '.join(f"'{row.code}'" for row in table.rows[:3])
-            problem = (f"Geen enkel materiaal uit het forecastbestand is bekend en actief in de "
-                       f"masterdata én heeft een volume ({summary['materials']} materialen in het "
-                       f"bestand, bijvoorbeeld {examples}).")
-            fix = "Controleer of dit het forecastbestand van deze site is."
-            blocking.append((f"{problem} {fix}",
-                             f"{problem} Het plan heeft daardoor geen vraag. {fix}"))
-        self.forecast_blocking = [refusal for refusal, _warning in blocking]
-        for _refusal, warning in blocking:
+        for _refusal, warning in self._forecast_file_blocking:
             self._warn_load('Forecast', warning)
+        self._refresh_forecast_blocking()
+
+    def _refresh_forecast_blocking(self) -> None:
+        """The refusal that depends on the master: no material from the forecast
+        file is known, active and has a volume. Only for the extract reader (the
+        workbook reader refuses nothing). Its warning is taken back when the
+        master that comes later makes it untrue, and added when it makes it true."""
+        file_blocking = getattr(self, '_forecast_file_blocking', None)
+        if file_blocking is None:
+            return
+        warnings = getattr(self, 'load_warnings', None) or []
+        previous = getattr(self, '_forecast_master_warning', None)
+        if previous is not None and {'source': 'Forecast', 'message': previous} in warnings:
+            warnings.remove({'source': 'Forecast', 'message': previous})
+        summary = getattr(self, 'forecast_summary', None) or {}
+        refusal = warning = None
+        if self.materials and not summary.get('with_volume'):
+            examples = ', '.join(f"'{code}'" for code in getattr(self, '_forecast_examples', []))
+            problem = (f"Geen enkel materiaal uit het forecastbestand is bekend en actief in de "
+                       f"masterdata én heeft een volume ({summary.get('materials', 0)} materialen "
+                       f"in het bestand, bijvoorbeeld {examples}).")
+            fix = "Controleer of dit het forecastbestand van deze site is."
+            refusal = f"{problem} {fix}"
+            warning = f"{problem} Het plan heeft daardoor geen vraag. {fix}"
+            self._warn_load('Forecast', warning)
+        self._forecast_master_warning = warning
+        self.forecast_blocking = ([item_refusal for item_refusal, _warning in file_blocking]
+                                  + ([refusal] if refusal else []))
+
+    def refresh_forecast_after_master(self) -> None:
+        """When the app master comes over a workbook (overlay_master_data), the
+        forecast follows it. A material the reader did not see as known and
+        active (inactive: left out; unknown: its last non-empty row kept) gets,
+        once active in the app, what a known material gets: the file's last row,
+        also when that is empty. A material that became inactive keeps its
+        forecast: the forecast engine skips it. The summary and the refusal that
+        depends on the master are counted again."""
+        rows = getattr(self, 'forecast_file_rows', None)
+        forecasts = getattr(self, 'forecasts', None)
+        active_at_read = getattr(self, '_forecast_active_at_read', set())
+        if rows is not None and isinstance(forecasts, dict):
+            for code, entry in rows.items():
+                material = self.materials.get(code)
+                values = entry.get('values')
+                if (material is not None and material.is_active and code not in active_at_read
+                        and values is not None):
+                    forecasts[code] = dict(values) if values else {}
+        self.refresh_forecast_summary()
+        self._refresh_forecast_blocking()
 
     def _record_forecast_summary(self, sheet, header_row, material_column, periods, read_rows,
                                  totals_skipped=0, unreadable_cells=0, sheet_chosen=False,
@@ -1238,11 +1283,16 @@ class DataLoader:
             last[code] = values
         # Every material the file holds, planned or not: what the upload check
         # shows the planner before a session exists.
-        self.forecast_file_rows = {code: {'name': (names or {}).get(code, ''), 'values': values}
+        # Een kopie: wat later met de forecast gebeurt, verandert niet wat het
+        # bestand gaf (refresh_forecast_after_master leest het terug).
+        self.forecast_file_rows = {code: {'name': (names or {}).get(code, ''),
+                                          'values': dict(values) if values is not None else None}
                                    for code, values in last.items()}
-        unknown = [c for c in last if c not in self.materials]
-        inactive = [c for c in last if c in self.materials and not self.materials[c].is_active]
-        planned = [c for c in last if c in self.materials and self.materials[c].is_active]
+        # Wie de lezer als bekend en actief zag: alleen voor die materialen gold
+        # 'de laatste regel telt, ook leeg'. Een onbekend materiaal hield zijn
+        # laatste niet-lege regel; inactief liet hij weg.
+        self._forecast_active_at_read = {c for c in last
+                                         if c in self.materials and self.materials[c].is_active}
         volume = {c: sum(values.values()) for c, values in last.items()}
         distinct = list(dict.fromkeys(periods))
         self.forecast_periods = distinct
@@ -1254,20 +1304,38 @@ class DataLoader:
             'first_period': min(distinct) if distinct else None,
             'last_period': max(distinct) if distinct else None,
             'materials': len(last),
-            'planned': len(planned),
-            'with_volume': sum(1 for c in planned if last[c]),
-            'unknown': len(unknown),
-            'inactive': len(inactive),
             'volume_total': sum(volume.values()),
-            'volume_unplanned': sum(volume[c] for c in unknown + inactive),
             'totals_skipped': totals_skipped,
             'unreadable_cells': unreadable_cells,
             # True when the planner named the sheet instead of the reader finding it.
             'sheet_chosen': bool(sheet_chosen),
         }
-        from modules.forecast_table import summary_text
-        self.forecast_summary['text'] = summary_text(self.forecast_summary)
+        self.refresh_forecast_summary()
         return self.forecast_summary
+
+    def refresh_forecast_summary(self) -> None:
+        """What the master decides about the forecast file's materials: planned,
+        unknown, inactive. Again after the app master comes over a workbook
+        (overlay_master_data): a material made inactive there was still counted
+        as planned, next to an empty Line 01."""
+        summary = getattr(self, 'forecast_summary', None)
+        rows = getattr(self, 'forecast_file_rows', None)
+        if not summary or rows is None:
+            return
+        last = {code: entry['values'] for code, entry in rows.items()}
+        unknown = [c for c in last if c not in self.materials]
+        inactive = [c for c in last if c in self.materials and not self.materials[c].is_active]
+        planned = [c for c in last if c in self.materials and self.materials[c].is_active]
+        volume = {c: sum(values.values()) for c, values in last.items()}
+        summary.update({
+            'planned': len(planned),
+            'with_volume': sum(1 for c in planned if last[c]),
+            'unknown': len(unknown),
+            'inactive': len(inactive),
+            'volume_unplanned': sum(volume[c] for c in unknown + inactive),
+        })
+        from modules.forecast_table import summary_text
+        summary['text'] = summary_text(summary)
 
     def _load_safety_stock(self):
         df = pd.read_excel(self.excel_file, sheet_name='Safety stock')
