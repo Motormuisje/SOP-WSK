@@ -11,9 +11,17 @@ from flask import Blueprint, jsonify, request, send_file
 
 from ui.serializers import row_payload
 from modules.models import LineType
+from ui.replay import recalculate_fte_results
+from ui.state_snapshot import (
+    apply_machine_overrides,
+    restore_engine_state,
+    restore_machines_from_snapshot,
+    snapshot_engine_state,
+)
 from ui.locks import engine_rebuild_lock
-from ui.state_snapshot import restore_engine_state, snapshot_engine_state
 from ui.volume_change import SHIFT_HOURS_LOOKUP_FALLBACK
+from ui.workbench_state import master_content as engine_master_content
+from ui.workbench_state import snapshot as workbench_snapshot
 
 # Line types whose pending edits live in sess['capacity_overrides'] —
 # must match the branches in ui.volume_change.apply_volume_change.
@@ -77,6 +85,55 @@ def _scenario_pap(current_engine, global_config: dict, format_pap) -> str:
     return format_pap(pap)
 
 
+def _row_snapshot(row, with_edits: bool) -> dict:
+    return {
+        'material_number': row.material_number,
+        'material_name': row.material_name,
+        'product_type': row.product_type,
+        'product_family': row.product_family,
+        'spc_product': row.spc_product,
+        'product_cluster': row.product_cluster,
+        'product_name': row.product_name,
+        'line_type': row.line_type,
+        'aux_column': row.aux_column,
+        'aux_2_column': row.aux_2_column,
+        'starting_stock': row.starting_stock,
+        'values': dict(row.values),
+        'manual_edits': ({period: dict(edit) for period, edit in row.manual_edits.items()}
+                         if with_edits else {}),
+    }
+
+
+def snapshot_engine_results(engine) -> tuple:
+    """(results, value_results, manual edit count) of an engine, in the shape
+    a saved scenario stores. Used for saving and for the live column of the
+    scenario comparison, so both are read the same way."""
+    results = {lt: [_row_snapshot(r, True) for r in rows] for lt, rows in engine.results.items()}
+    values = {lt: [_row_snapshot(r, False) for r in rows]
+              for lt, rows in (engine.value_results or {}).items()}
+    edits = sum(len(r.manual_edits) for rows in engine.results.values() for r in rows)
+    return results, values, edits
+
+
+def _engine_master_version(engine):
+    """The master-data version THIS engine was calculated from (not the one
+    in the store now). None without app master data, or for an engine built
+    before this was recorded."""
+    source = getattr(engine, '_resolved_master_source', None)
+    return getattr(source, 'version', None)
+
+
+def _engine_unlimited_machines(engine) -> list:
+    """Machines with unlimited capacity (Config MachineUnlimitedCapacity):
+    their utilization is always 1.0 and does not belong in the ranking."""
+    config = getattr(getattr(engine, 'data', None), 'config', None)
+    return sorted(str(m) for m in (getattr(config, 'unlimited_capacity_machine', None) or []))
+
+
+# A comparison shows at most this many columns, the live plan included.
+MAX_COMPARE_COLUMNS = 4
+
+
 def _added_products_warnings(sc: dict, sess: dict) -> list:
     """Dutch warnings when a scenario's dynamic products no longer match the
     session's. Loading does not restore products (that would be a structural
@@ -89,7 +146,13 @@ def _added_products_warnings(sc: dict, sess: dict) -> list:
     saved_numbers = {str(p.get('material_number')) for p in saved}
     current_numbers = {str(p.get('material_number'))
                        for p in (sess.get('added_products') or [])}
-    missing = sorted(saved_numbers - current_numbers)
+    # Naar de bronbestanden geschreven producten staan niet meer in de lijst van
+    # de instantie, maar wel in haar bestanden: die ontbreken niet
+    # (docs/producten-naar-bronbestanden.md).
+    written = {str(p.get('material_number'))
+               for record in ((sess.get('metadata') or {}).get('written_products') or [])
+               for p in (record.get('products') or [])}
+    missing = sorted(saved_numbers - current_numbers - written)
     extra = sorted(current_numbers - saved_numbers)
     if not missing and not extra:
         return []
@@ -109,7 +172,9 @@ def _added_products_warnings(sc: dict, sess: dict) -> list:
 # What loading a scenario changes on the session (see load_scenario).
 _LOAD_SESSION_KEYS = (
     'pending_edits', 'value_aux_overrides', 'capacity_overrides', 'inventory_overrides',
-    'undo_stack', 'redo_stack', 'purchased_and_produced',
+    'undo_stack', 'redo_stack', 'machine_undo', 'machine_redo', 'machine_overrides',
+    'active_combinations', 'fte_norm_overrides', 'changeover_overrides', 'changeover_sequences',
+    'purchased_and_produced',
 )
 
 
@@ -152,8 +217,8 @@ def create_scenarios_blueprint(
     def save_scenario():
         """Deep-copy current volumes + cascaded values into a named scenario."""
         # One session for the whole request: asking "which session is active?"
-        # a second time could pair this engine's rows with the edits of a
-        # session switched to in between (N18, review round 2 R5).
+        # a second time could pair this engine's rows with the edits and
+        # workbench inputs of a session switched to in between.
         active_session_id = get_active_session_id()
         active_session = sessions.get(active_session_id) if active_session_id else None
         current_engine = (active_session or {}).get('engine')
@@ -165,47 +230,7 @@ def create_scenarios_blueprint(
         if not name:
             return jsonify({'error': 'Scenario name is required'}), 400
 
-        results_snapshot = {}
-        total_edits = 0
-        for line_type, rows in current_engine.results.items():
-            results_snapshot[line_type] = []
-            for row in rows:
-                results_snapshot[line_type].append({
-                    'material_number': row.material_number,
-                    'material_name': row.material_name,
-                    'product_type': row.product_type,
-                    'product_family': row.product_family,
-                    'spc_product': row.spc_product,
-                    'product_cluster': row.product_cluster,
-                    'product_name': row.product_name,
-                    'line_type': row.line_type,
-                    'aux_column': row.aux_column,
-                    'aux_2_column': row.aux_2_column,
-                    'starting_stock': row.starting_stock,
-                    'values': dict(row.values),
-                    'manual_edits': {period: dict(edit) for period, edit in row.manual_edits.items()},
-                })
-                total_edits += len(row.manual_edits)
-
-        value_snapshot = {}
-        for line_type, rows in current_engine.value_results.items():
-            value_snapshot[line_type] = []
-            for row in rows:
-                value_snapshot[line_type].append({
-                    'material_number': row.material_number,
-                    'material_name': row.material_name,
-                    'product_type': row.product_type,
-                    'product_family': row.product_family,
-                    'spc_product': row.spc_product,
-                    'product_cluster': row.product_cluster,
-                    'product_name': row.product_name,
-                    'line_type': row.line_type,
-                    'aux_column': row.aux_column,
-                    'aux_2_column': row.aux_2_column,
-                    'starting_stock': row.starting_stock,
-                    'values': dict(row.values),
-                    'manual_edits': {},
-                })
+        results_snapshot, value_snapshot, total_edits = snapshot_engine_results(current_engine)
 
         pending_snapshot = json.loads(json.dumps(active_session.get('pending_edits', {})))
         if not pending_snapshot:
@@ -218,6 +243,13 @@ def create_scenarios_blueprint(
             'session_id': active_session_id,
             'timestamp': datetime.now().isoformat(),
             'edit_count': total_edits,
+            # Horizon and master-data version this scenario was calculated on:
+            # the comparison shows deltas only for the same horizon, and can
+            # say whether a scenario rests on older master data.
+            'periods': list(getattr(getattr(current_engine, 'data', None), 'periods', None) or []),
+            'master_version': _engine_master_version(current_engine),
+            'master_content': engine_master_content(current_engine),
+            'unlimited_machines': _engine_unlimited_machines(current_engine),
             'results': results_snapshot,
             'value_results': value_snapshot,
             'pending_edits': pending_snapshot,
@@ -230,6 +262,20 @@ def create_scenarios_blueprint(
             'valuation_params': _scenario_valuation_params(current_engine, global_config),
             'purchased_and_produced': _scenario_pap(
                 current_engine, global_config, format_purchased_and_produced),
+            # Machine-overrides (OEE, beschikbaarheid, ploeguren) horen bij de
+            # scenario-staat: zonder dit veld gaven twee scenario's na een
+            # herbouw dezelfde capaciteit, want de overrides bleven van de
+            # sessie. Combinaties (F2-CF) zijn om dezelfde reden scenario-staat.
+            'machine_overrides': json.loads(json.dumps(
+                active_session.get('machine_overrides') or {})),
+            'active_combinations': list(active_session.get('active_combinations') or []),
+            'fte_norm_overrides': dict(active_session.get('fte_norm_overrides') or {}),
+            # What the workbench shows for these rows, with the staffing norms
+            # and labour rates of this moment: the comparison reads it and
+            # recalculates nothing. None when the workbench cannot run here.
+            'fte_workbench': workbench_snapshot(current_engine),
+            'changeover_overrides': dict(active_session.get('changeover_overrides') or {}),
+            'changeover_sequences': {k: list(v) for k, v in (active_session.get('changeover_sequences') or {}).items()},
             # Dynamic products active at save time (Fase 3). Loading does NOT
             # restore them (that would be a structural rebuild) — the list is
             # recorded so load can WARN when it no longer matches the session.
@@ -258,8 +304,9 @@ def create_scenarios_blueprint(
             return jsonify({'error': 'Scenario belongs to a different session'}), 403
 
         # Loading changes the engine, the session and the shared config step
-        # by step. A failure in a later step left the session half restored
-        # with nothing to go back to (N21): now everything is put back as it was.
+        # by step. A failure in a later step (valuation parameters, machines,
+        # the workbench) left the session half restored with nothing to go
+        # back to (N21): now everything is put back as it was.
         # Under the lock of every full rebuild: a rebuild in between would swap
         # the session's engine while this one is being restored (R6).
         with engine_rebuild_lock:
@@ -267,6 +314,10 @@ def create_scenarios_blueprint(
             session_before = {key: copy.deepcopy(sess[key]) for key in _LOAD_SESSION_KEYS if key in sess}
             global_before = {key: copy.deepcopy(global_config.get(key))
                              for key in ('valuation_params', 'purchased_and_produced')}
+            # The workbench recalculation assigns new objects (it never edits
+            # them in place), so the references are what there is to put back.
+            fte_before = (getattr(current_engine, 'fte_results', None),
+                          getattr(current_engine, 'fte_engine', None))
             try:
                 return _load_scenario_into(sess, current_engine, sc, scenario_id)
             except Exception as exc:
@@ -279,6 +330,7 @@ def create_scenarios_blueprint(
                         global_config.pop(key, None)
                     else:
                         global_config[key] = value
+                current_engine.fte_results, current_engine.fte_engine = fte_before
                 return jsonify({'error': ('Laden mislukt; de stand van voor het laden is teruggezet. '
                                           f'({exc})')}), 500
 
@@ -313,7 +365,38 @@ def create_scenarios_blueprint(
         sess['capacity_overrides'], sess['inventory_overrides'] = derive_override_stores(restored_pending)
         sess['undo_stack'] = []
         sess['redo_stack'] = []
+        # Ook de MACHINE-historie: die verwijst naar waarden van vóór het
+        # laden. Eén klik op machine-undo zette anders een OEE terug die het
+        # geladen scenario juist niet heeft — dezelfde regel die
+        # /api/machines/reset en install_clean_engine_baseline al hanteren.
+        sess['machine_undo'] = []
+        sess['machine_redo'] = []
         rebuild_volume_caches_from_results(current_engine)
+
+        # Machine-overrides en actieve combinaties horen bij het scenario.
+        # Een scenario van vóór dit veld weet het niet: die overrides dan
+        # WISSEN zou stil capaciteit veranderen bij de eerstvolgende herbouw,
+        # dus behouden we ze en zeggen we het erbij.
+        legacy_scenario_warning = None
+        if 'machine_overrides' in sc:
+            sess['machine_overrides'] = json.loads(json.dumps(sc.get('machine_overrides') or {}))
+            # EERST terug naar de schone baseline, dan pas de set van het
+            # scenario toepassen. apply_machine_overrides raakt alleen de
+            # machines die IN de set zitten, dus zonder deze stap bleef een
+            # live verlaagde OEE staan bij een scenario dat 'geen overrides'
+            # zegt — met een sessie die dat ook beweert, en een save die de
+            # oude waarde daarna weer als override wegschrijft.
+            restore_machines_from_snapshot(current_engine, sess.get('reset_baseline') or {})
+            apply_machine_overrides(current_engine, sess['machine_overrides'])
+        elif sess.get('machine_overrides'):
+            legacy_scenario_warning = (
+                'Dit scenario is opgeslagen voordat machine-overrides werden '
+                'meegeschreven. De huidige overrides (OEE, beschikbaarheid, '
+                'ploeguren) blijven actief en kunnen afwijken van het scenario.')
+        sess['active_combinations'] = list(sc.get('active_combinations') or [])
+        sess['fte_norm_overrides'] = dict(sc.get('fte_norm_overrides') or {})
+        sess['changeover_overrides'] = dict(sc.get('changeover_overrides') or {})
+        sess['changeover_sequences'] = {k: list(v) for k, v in (sc.get('changeover_sequences') or {}).items()}
 
         sc_vp = sc.get('valuation_params')
         restored_vp = None
@@ -330,6 +413,10 @@ def create_scenarios_blueprint(
             # The session field is what every rebuild reads (N1): without it a
             # rebuild brought back the PAP from before the load.
             sess['purchased_and_produced'] = global_config['purchased_and_produced']
+
+        # De werkbank leest de (nu herstelde) regels; zonder deze herberekening
+        # bleef het tabblad Capaciteit & FTE op de vorige scenario-stand staan.
+        recalculate_fte_results(current_engine, sess)
 
         results_dict = {
             line_type: [row_payload(row) for row in rows]
@@ -378,6 +465,8 @@ def create_scenarios_blueprint(
             'value_aux_overrides': sess.get('value_aux_overrides', {}),
         }
         warnings = _added_products_warnings(sc, sess)
+        if legacy_scenario_warning:
+            warnings.append(legacy_scenario_warning)
         if warnings:
             resp['warnings'] = warnings
         if restored_vp is not None:
@@ -425,6 +514,91 @@ def create_scenarios_blueprint(
             'changed_rows': len(diff_rows),
         }
         return jsonify({'summary': summary, 'rows': diff_rows})
+
+    @bp.route('/api/scenarios/kpis', methods=['POST'])
+    def scenario_kpis():
+        """Key figures of up to four columns side by side: saved scenarios of
+        the active session and/or its current plan. The first column is the
+        base."""
+        from ui.locks import engine_rebuild_lock
+        from ui.scenario_kpis import compare
+
+        req = request.get_json(silent=True)
+        if not isinstance(req, dict):
+            return jsonify({'error': 'Verwacht een JSON-object.'}), 400
+        ids = req.get('scenario_ids', [])
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            return jsonify({'error': 'scenario_ids moet een lijst zijn.'}), 400
+        include_current = req.get('include_current', False)
+        if not isinstance(include_current, bool):
+            return jsonify({'error': 'include_current moet true of false zijn.'}), 400
+        base = req.get('base')
+        if base is not None and base != 'current':
+            return jsonify({'error': 'base mag alleen "current" zijn; anders is het eerste scenario de basis.'}), 400
+        if base == 'current' and not include_current:
+            return jsonify({'error': 'base "current" vraagt include_current: true.'}), 400
+        current_first = base == 'current'
+        if len(ids) + (1 if include_current else 0) < 2:
+            return jsonify({'error': 'Kies minstens twee kolommen om te vergelijken.'}), 400
+        if len(ids) + (1 if include_current else 0) > MAX_COMPARE_COLUMNS:
+            return jsonify({'error': f'Maximaal {MAX_COMPARE_COLUMNS} kolommen, de huidige stand meegeteld.'}), 400
+        if len(set(ids)) != len(ids):
+            return jsonify({'error': 'Elk scenario mag maar één keer voorkomen.'}), 400
+        # One session for the whole request. A session switch does not take
+        # the rebuild lock, so asking "which session is active?" again later
+        # could pair this session's scenarios with another session's live
+        # plan. The session is read once and addressed directly from here on.
+        active_session_id = get_active_session_id()
+        sess = sessions.get(active_session_id) if active_session_id else None
+        columns = []
+        for sid in ids:
+            sc = scenarios.get(sid)
+            if sc is None:
+                return jsonify({'error': 'Scenario not found'}), 404
+            if sc.get('session_id') != active_session_id:
+                return jsonify({'error': 'Scenarios belong to a different session'}), 403
+            columns.append({**sc, 'id': sid})
+        engine_now = (sess or {}).get('engine')
+        if include_current:
+            # Under the rebuild lock: a rebuild of this session cannot swap its
+            # engine while the rows and inputs are read.
+            with engine_rebuild_lock:
+                current_engine = (sess or {}).get('engine')
+                engine_now = current_engine
+                if current_engine is None:
+                    return jsonify({'error': 'De huidige stand is nog niet doorgerekend.'}), 400
+                results, values, edits = snapshot_engine_results(current_engine)
+                live = {
+                    'id': 'current', 'name': 'Huidige stand', 'is_current': True,
+                    'timestamp': datetime.now().isoformat(timespec='seconds'),
+                    'edit_count': edits,
+                    'periods': list(getattr(current_engine.data, 'periods', None) or []),
+                    'master_version': _engine_master_version(current_engine),
+                    'master_content': engine_master_content(current_engine),
+                    'unlimited_machines': _engine_unlimited_machines(current_engine),
+                    'results': results, 'value_results': values,
+                    'pending_edits': json.loads(json.dumps((sess or {}).get('pending_edits') or {})),
+                    'machine_overrides': json.loads(json.dumps((sess or {}).get('machine_overrides') or {})),
+                    'active_combinations': list((sess or {}).get('active_combinations') or []),
+                    'fte_norm_overrides': dict((sess or {}).get('fte_norm_overrides') or {}),
+                    'fte_workbench': workbench_snapshot(current_engine),
+                    'valuation_params': _scenario_valuation_params(current_engine, global_config),
+                    'purchased_and_produced': _scenario_pap(
+                        current_engine, global_config, format_purchased_and_produced),
+                }
+            if current_first:
+                columns.insert(0, live)
+            else:
+                columns.append(live)
+        # Scenarios saved before the unlimited-capacity machines were recorded:
+        # this session's current list is the best available (it rarely
+        # changes); without an engine there is none.
+        fallback_unlimited = _engine_unlimited_machines(engine_now) if engine_now is not None else []
+        for column in columns:
+            if 'unlimited_machines' not in column:
+                column['unlimited_machines'] = fallback_unlimited
+                column['unlimited_assumed'] = True
+        return jsonify(compare(columns))
 
     @bp.route('/api/scenarios/compare/export')
     def export_scenario_comparison():

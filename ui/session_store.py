@@ -74,6 +74,25 @@ def save_sessions_to_disk(
                 if engine is not None
                 else sess.get('machine_overrides', {})
             ),
+            # Actieve machinecombinaties (F2-CF): per-sessie scenario-staat,
+            # live engine wint (die kreeg de laatste wissel), anders de sessie.
+            'active_combinations': list(
+                getattr(engine, 'active_combinations', None)
+                if engine is not None and getattr(engine, 'active_combinations', None) is not None
+                else (sess.get('active_combinations') or [])
+            ),
+            # Wat-als-normen: zelfde regel. Zonder dit veld verdween een
+            # wat-als bij herstart stil — cijfers terug op de masterdata-norm,
+            # leeg paneel, geen melding (bevinding verificatieronde 2026-08).
+            'fte_norm_overrides': dict(
+                getattr(engine, 'fte_norm_overrides', None)
+                if engine is not None and getattr(engine, 'fte_norm_overrides', None) is not None
+                else (sess.get('fte_norm_overrides') or {})
+            ),
+            # Omstellingen-wat-als (machine-inzet, fase 1): weergavestate,
+            # geen motorveld — de sessie is de enige bron.
+            'changeover_overrides': dict(sess.get('changeover_overrides') or {}),
+            'changeover_sequences': {k: list(v) for k, v in (sess.get('changeover_sequences') or {}).items()},
             # L4 starting stock (Dict[str, float]) and L7/L9/L11/L12 capacity
             # (Dict[str, Dict[str, Dict[str, float]]]) — both JSON-safe.
             'inventory_overrides': sess.get('inventory_overrides', {}),
@@ -175,6 +194,11 @@ def load_sessions_from_disk(sessions_store: Path) -> tuple[dict, str | None]:
                 'pending_edits': data.get('pending_edits', {}),
                 'value_aux_overrides': data.get('value_aux_overrides', {}),
                 'machine_overrides': data.get('machine_overrides', {}),
+                # [] voor storebestanden van vóór dit veld.
+                'active_combinations': data.get('active_combinations') or [],
+                'fte_norm_overrides': data.get('fte_norm_overrides') or {},
+                'changeover_overrides': data.get('changeover_overrides') or {},
+                'changeover_sequences': data.get('changeover_sequences') or {},
                 # Default to {} (not None) for sessions written before these
                 # fields existed — downstream code uses dict.setdefault and
                 # would crash on None.

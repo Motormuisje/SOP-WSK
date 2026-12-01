@@ -7,6 +7,7 @@ store requires an explicit confirmation (diff shown first), and edits bump
 the store version. Edits apply at the NEXT calculation — no auto-rebuild.
 """
 
+import math
 import contextlib
 import io
 import threading
@@ -22,7 +23,8 @@ _master_mutation_lock = threading.Lock()
 from flask import Blueprint, jsonify, request
 from werkzeug.utils import secure_filename
 
-from modules.master_data import hydrate_loader, serialize_master
+from modules import boat_plan, changeover_matrix
+from modules.master_data import FTE_DATASETS, hydrate_loader, serialize_master
 from ui import master_mirror, master_store
 
 # Datasets exposed for view/edit, with their expected container type.
@@ -33,10 +35,14 @@ _DATASETS = {
     'machines': list,
     'safety_stock': dict,
     'purchase': dict,
+    boat_plan.DATASET: dict,
+    changeover_matrix.DATASET: dict,
     'sales_prices': dict,
     'material_costs': dict,
     'machine_costs': dict,
     'valuation_params': (dict, type(None)),
+    # F2-CF (capaciteit & FTE-werkbank): keyed dicts, zelfde PATCH-contract.
+    **dict.fromkeys(FTE_DATASETS, dict),
 }
 
 
@@ -76,9 +82,10 @@ def _workbook_diff(previous: dict, incoming: dict) -> dict:
         if prev_mats[mn] != new_mats[mn])
 
     dataset_changes = {}
-    for key in ('config', 'fte', 'machines', 'safety_stock', 'purchase',
+    for key in ('config', 'fte', 'machines', 'safety_stock', 'purchase', boat_plan.DATASET,
+                changeover_matrix.DATASET,
                 'sales_prices', 'material_costs', 'machine_costs',
-                'valuation_params'):
+                'valuation_params', *FTE_DATASETS):
         if (previous.get(key) or None) != (incoming.get(key) or None):
             dataset_changes[key] = True
     return {
@@ -112,10 +119,14 @@ _VERSION_CONFLICT_ERROR = ('De masterdata is intussen door iemand anders gewijzi
 
 
 def _as_number(value):
+    """Eindig getal of None. 'nan'/'inf' passeren float() maar zijn geen
+    tarief of omsteltijd: ze zouden als NaN in de store landen en de JSON
+    van tab en grid onleesbaar maken."""
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError):
         return None
+    return number if math.isfinite(number) else None
 
 
 def _number_fields(cls) -> dict:
@@ -313,13 +324,186 @@ def _validate_fte_values(value: dict):
     return None, []
 
 
+_STAFFING_SCOPES = ('group', 'machine')
+_INDIRECT_DRIVERS = ('fixed', 'per_ton', 'per_truck', 'per_machine')
+
+
+def _nonneg_error(key, item, field, label):
+    """Een AFWEZIG veld is geen fout — de dataclass heeft er een default voor
+    en een PATCH mag een deelrecord sturen. Alleen een ingevulde waarde die
+    geen getal is, of negatief, wordt geweigerd."""
+    if field not in item or item.get(field) is None:
+        return None
+    number = _as_number(item.get(field))
+    if number is None or number < 0:
+        return f'{key}: {label} moet een getal van 0 of hoger zijn.'
+    return None
+
+
+def _check_staffing_norm(key, item, _known):
+    error = _nonneg_error(key, item, 'operators_per_hour', 'operators per draaiuur')
+    if error:
+        return error, []
+    scope = str(item.get('scope') or 'group').strip()
+    if scope not in _STAFFING_SCOPES:
+        return (f'{key}: bereik "{scope}" bestaat niet — kies '
+                f'{" of ".join(_STAFFING_SCOPES)}.'), []
+    return None, []
+
+
+def _check_labor_rate(key, item, _known):
+    return _nonneg_error(key, item, 'cost_per_fte_per_year', 'kost per FTE per jaar'), []
+
+
+def _check_combination(key, item, known_machines):
+    error = _nonneg_error(key, item, 'operators', 'operators')
+    if error:
+        return error, []
+    factors = dict(item.get('throughput_factor_by_machine') or {})
+    if item.get('throughput_factor') is not None:
+        factors['throughput_factor'] = item['throughput_factor']
+    for name, factor in factors.items():
+        number = _as_number(factor)
+        if number is None or number <= 0:
+            return (f'{key}: doorzetfactor bij {name} moet groter dan 0 zijn '
+                    f'(1 = geen effect).'), []
+    warnings = []
+    codes = [str(c) for c in (item.get('machine_codes') or [])]
+    if not codes:
+        warnings.append(f'Combinatie {key} heeft geen machines en doet niets.')
+    unknown = [c for c in codes if known_machines and c not in known_machines]
+    if unknown:
+        warnings.append(f'Combinatie {key}: onbekende machinecode(s) ' + ', '.join(unknown) + '.')
+    return None, warnings
+
+
+def _check_indirect_activity(key, item, _known):
+    driver = str(item.get('driver') or 'fixed').strip()
+    if driver not in _INDIRECT_DRIVERS:
+        return (f'{key}: driver "{driver}" bestaat niet — kies '
+                f'{", ".join(_INDIRECT_DRIVERS)}.'), []
+    for field, label in (('hours_per_unit', 'uren per eenheid'),
+                         ('tons_per_truck', 'ton per truck'),
+                         ('machines_per_fte', 'machines per FTE'),
+                         ('fte_per_period', 'FTE per periode'),
+                         ('fte_per_shift', 'FTE per ploeg')):
+        error = _nonneg_error(key, item, field, label)
+        if error:
+            return error, []
+    # Een driver zonder zijn deler levert geen uren op. Dat is geen fout (de
+    # regel kan bewust nog leeg staan) maar mag niet stil blijven.
+    warnings = []
+    if driver == 'per_truck' and (_as_number(item.get('tons_per_truck')) or 0) <= 0:
+        warnings.append(f'Activiteit {key} rekent per truck maar heeft geen ton per '
+                        f'truck; er komen geen uren uit.')
+    if driver == 'per_machine' and (_as_number(item.get('machines_per_fte')) or 0) <= 0:
+        warnings.append(f'Activiteit {key} rekent per machine maar heeft geen machines '
+                        f'per FTE; er komt geen FTE uit.')
+    return None, warnings
+
+
+def _check_throughput_override(key, item, _known):
+    number = _as_number(item.get('throughput_t_per_hour'))
+    if number is None or number <= 0:
+        return (f'{key}: doorzet moet groter dan 0 zijn — 0 of negatief zou '
+                f'oneindig veel uren betekenen.'), []
+    return None, []
+
+
+def _check_benchmark(key, item, _known):
+    for field, label in (('mes_t_per_hour', 'MES-doorzet'),
+                         ('peer_t_per_hour', 'PEER-doorzet'),
+                         ('mes_oee', 'MES-OEE')):
+        error = _nonneg_error(key, item, field, label)
+        if error:
+            return error, []
+    return None, []
+
+
+def _check_changeover(key, item, known_machines):
+    error = (_nonneg_error(key, item, 'hours_per_changeover', 'omsteltijd')
+             or _nonneg_error(key, item, 'cost_per_hour', 'tarief per omsteluur'))
+    if error:
+        return error, []
+    warnings = []
+    if known_machines and str(key) not in known_machines:
+        warnings.append(f'Omsteltijd "{key}": machinecode is onbekend in de '
+                        f'masterdata; de regel telt pas mee zodra die machine bestaat.')
+    return None, warnings
+
+
+_FTE_DATASET_CHECKS = {
+    'staffing_norms': _check_staffing_norm,
+    'labor_rates': _check_labor_rate,
+    'machine_combinations': _check_combination,
+    'indirect_activities': _check_indirect_activity,
+    'throughput_overrides': _check_throughput_override,
+    'benchmark_throughput': _check_benchmark,
+    'changeover_times': _check_changeover,
+}
+
+
+def _validate_fte_dataset_values(dataset: str, value: dict, candidate: dict):
+    """Waardecontrole op de zes F2-CF-datasets.
+
+    Hydratie keurt hier alles goed wat naar het juiste TYPE te casten is, dus
+    een bereik 'groep' (Nederlands) of een driver 'per_moon' kwam stil binnen
+    en zorgde pas in de werkbank voor een verkeerd of ontbrekend getal. Hard
+    afwijzen wat aantoonbaar fout is; waarschuwen bij wat de regel alleen
+    uitschakelt.
+    """
+    check = _FTE_DATASET_CHECKS.get(dataset)
+    if check is None:
+        return None, []
+    known_machines = {str(m.get('machine_code')) for m in (candidate.get('machines') or [])}
+    warnings = []
+    for key, item in (value or {}).items():
+        if not isinstance(item, dict):
+            return f'{key}: geen record.', warnings
+        error, item_warnings = check(key, item, known_machines)
+        if error:
+            return error, warnings
+        warnings.extend(item_warnings)
+    return None, warnings
+
+
 def _validate_dataset_values(dataset: str, value, candidate: dict):
     """Retourneer (foutmelding|None, waarschuwingen)."""
     if dataset == 'config' and isinstance(value, dict):
         return _validate_config_values(value, candidate)
     if dataset == 'fte' and isinstance(value, dict):
         return _validate_fte_values(value)
+    if dataset in FTE_DATASETS and isinstance(value, dict):
+        return _validate_fte_dataset_values(dataset, value, candidate)
+    if dataset == boat_plan.DATASET:
+        return boat_plan.check(
+            value, [m.get('material_number') for m in (candidate.get('materials') or [])])
+    if dataset == changeover_matrix.DATASET:
+        return changeover_matrix.check(
+            value,
+            [m.get('machine_code') for m in (candidate.get('machines') or [])],
+            [m.get('material_number') for m in (candidate.get('materials') or [])])
     return None, []
+
+
+def keep_boat_plan(previous: dict, incoming: dict) -> None:
+    """Neem de botenplanning van de huidige store over in een import.
+
+    Het masterbestand van de klant bevat haar niet, en een masterwerkboek van
+    vóór het blad Botenplanning ook niet. Een import vervangt de hele
+    masterdata, dus zonder deze stap wist zo'n bestand stil de afgesproken
+    boten. Brengt de import zelf een botenplanning mee, dan geldt die.
+    """
+    if boat_plan.DATASET in (previous or {}) and boat_plan.DATASET not in incoming:
+        incoming[boat_plan.DATASET] = previous[boat_plan.DATASET]
+
+
+def keep_changeover_transitions(previous: dict, incoming: dict) -> None:
+    """Zelfde regel voor de omsteltijden per overgang: ze bestaan alleen in de
+    app en in het masterwerkboek van de app (blad Omsteltijden per overgang)."""
+    key = changeover_matrix.DATASET
+    if key in (previous or {}) and key not in incoming:
+        incoming[key] = previous[key]
 
 
 def _restore_derived_machine_fields(previous: dict, incoming: dict) -> None:
@@ -484,6 +668,23 @@ def create_master_data_blueprint(
             return jsonify({'error': 'Kon het masterbestand niet inlezen. Controleer of alle vereiste sheets aanwezig zijn.'}), 400
 
         previous = master_store.get_current_master_record()
+        # Sitepoort, gespiegeld aan de masterwerkboek-import hieronder: een
+        # bestand van een andere site mag de sitestore niet integraal
+        # vervangen. De eerste import bepaalt de site; daarna is een
+        # afwijkende site een harde weigering.
+        if previous is not None:
+            current_site = str((((previous.get('master') or {}).get('config') or {})
+                                .get('site')) or '').strip()
+            incoming_site = str(((master.get('config') or {}).get('site')) or '').strip()
+            if current_site and incoming_site and incoming_site != current_site:
+                return jsonify({'error': f'Dit masterbestand is van site {incoming_site}, '
+                                         f'maar deze installatie draait op {current_site}. '
+                                         'Importeren zou de masterdata van de verkeerde site '
+                                         'installeren en is geweigerd.'}), 400
+        master.pop(boat_plan.DATASET, None)   # een klantwerkboek kent geen boten
+        keep_boat_plan((previous or {}).get('master') or {}, master)
+        master.pop(changeover_matrix.DATASET, None)   # en geen tijden per overgang
+        keep_changeover_transitions((previous or {}).get('master') or {}, master)
         confirm = str(request.form.get('confirm')
                       or (request.get_json(silent=True) or {}).get('confirm')
                       or '').lower() in ('true', '1', 'yes')
@@ -562,6 +763,24 @@ def create_master_data_blueprint(
         # Actuals zijn maanddata en staan niet in het werkboek: behouden.
         incoming['purchase']['actuals'] = dict(
             (previous.get('purchase') or {}).get('actuals') or {})
+        keep_boat_plan(previous, incoming)
+        keep_changeover_transitions(previous, incoming)
+
+        # Werkboeken die vóór de F2-CF-bladen zijn geëxporteerd missen die
+        # bladen. De import is een full-replace, dus zonder deze stap wist een
+        # oude kopie stilzwijgend de bemensings-, loon- en combinatiedata.
+        preserved = set()
+        for dataset in FTE_DATASETS:
+            if dataset not in incoming and dataset in previous:
+                incoming[dataset] = previous[dataset]
+                preserved.add(dataset)
+        # Zelfde verhaal voor de FTE-parameters: die staan in het FTE-blad als
+        # 'params.*'-regels. Een werkboek van vóór die regels leverde een
+        # fte-dict zonder 'params', waarmee de bezettingsgraad en de hele
+        # bruto→netto-afleiding stilzwijgend naar de defaults terugvielen.
+        previous_params = (previous.get('fte') or {}).get('params')
+        if previous_params and not (incoming.get('fte') or {}).get('params'):
+            incoming.setdefault('fte', {})['params'] = previous_params
 
         # Excel-precisieverlies ('' vs None, 15-cijferige floats) terugzetten
         # naar de exacte store-waarde: een ongewijzigde round-trip geeft een
@@ -571,6 +790,25 @@ def create_master_data_blueprint(
         _restore_derived_machine_fields(previous, incoming)
 
         deactivated = _deactivate_missing_materials(previous, incoming)
+
+        # Dezelfde waardecontrole als de PATCH-route. Zonder deze lus kwam via
+        # het werkboek binnen wat het grid weigert: een lege site (hydratie
+        # maakt er 'NLX1' van, waarna een NLK1/NLU1-installatie élke
+        # extractrij wegfiltert), forecast_months = 0 (wordt stil 12) of een
+        # ploegensysteem dat niet in de ploegenuren staat (Line 11 valt terug
+        # op 520 u en vervalst de kolom 'Beschikbaar' in de werkbank).
+        import_warnings = []
+        for dataset in _DATASETS:
+            # Alleen wat ECHT uit dit werkboek komt. Datasets die we zojuist
+            # uit de store hebben overgenomen (het werkboek miste die bladen)
+            # mogen deze import niet tegenhouden: die stonden er al, en de
+            # gebruiker kan ze hier niet repareren.
+            if dataset not in incoming or dataset in preserved:
+                continue
+            error, warnings = _validate_dataset_values(dataset, incoming[dataset], incoming)
+            if error:
+                return jsonify({'error': f'Werkboek geweigerd: {error}'}), 400
+            import_warnings.extend(warnings)
 
         try:
             _validate_master(incoming)
@@ -597,6 +835,7 @@ def create_master_data_blueprint(
                 'diff': _workbook_diff(previous, incoming),
                 'deactivated': deactivated,
                 'stale_export': stale_export,
+                'warnings': import_warnings,
                 'message': 'Controleer de wijzigingen en bevestig om door te voeren.',
             })
 
@@ -607,7 +846,7 @@ def create_master_data_blueprint(
         master_mirror.refresh_mirror()
         payload = _status_payload(record)
         payload.update({'success': True, 'requires_recalculate': True,
-                        'deactivated': deactivated})
+                        'deactivated': deactivated, 'warnings': import_warnings})
         return jsonify(payload)
 
     @bp.route('/api/master_data/materials/add', methods=['POST'])

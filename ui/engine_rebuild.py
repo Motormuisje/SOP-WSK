@@ -147,6 +147,28 @@ def get_session_config_overrides(sess: dict | None, global_config: dict) -> dict
         ov['added_products'] = ap
     else:
         ov.pop('added_products', None)
+
+    # Actieve machinecombinaties (F2-CF) zijn per-sessie scenario-staat, met
+    # dezelfde regel: de sessie is de bron, de live engine de terugval, en een
+    # sessie zonder combinaties erft ze NOOIT uit de gedeelde global config.
+    # Zonder dit veld startte een verse engine-run met een lege set terwijl de
+    # sessie zei dat een combinatie aan stond — de werkbank stond dan één
+    # herberekening lang op de verkeerde bezetting.
+    ac = sess.get('active_combinations')
+    if ac is None:
+        ac = getattr(sess.get('engine'), 'active_combinations', None)
+    if ac:
+        ov['active_combinations'] = list(ac)
+    else:
+        ov.pop('active_combinations', None)
+    # Wat-als-normen: zelfde regel als de combinaties hierboven.
+    norm_overrides = sess.get('fte_norm_overrides')
+    if norm_overrides is None:
+        norm_overrides = getattr(sess.get('engine'), 'fte_norm_overrides', None)
+    if norm_overrides:
+        ov['fte_norm_overrides'] = dict(norm_overrides)
+    else:
+        ov.pop('fte_norm_overrides', None)
     return ov
 
 
@@ -207,6 +229,31 @@ def build_clean_engine_for_session(
     return engine
 
 
+def build_candidate_engine(sess: dict, global_config: dict, extract_files: dict,
+                           master_data: dict, config_overrides: dict) -> PlanningEngine:
+    """De planning van deze instantie uit ANDERE bestanden en ANDERE masterdata
+    dan ze nu heeft, met dezelfde parameters. Voor een toets vooraf (zie
+    ui/routes/products.py, schrijven naar de bronbestanden): niets van wat hier
+    gebouwd wordt, raakt de instantie of de opgeslagen masterdata.
+
+    Dezelfde basis als een herberekening (``resolve_for_session``): heeft de
+    instantie een eigen werkboek, dan blijft dat de basis en komt de gegeven
+    masterdata eroverheen. Zonder dat kende de toets de materialen van het
+    werkboek niet die de app-masterdata niet heeft."""
+    params = sess.get('parameters') or {}
+    engine = PlanningEngine(
+        sess.get('file_path') or None,
+        planning_month=params.get('planning_month'),
+        months_actuals=int(params.get('months_actuals', 0) or 0),
+        months_forecast=resolve_months_forecast(params, global_config),
+        extract_files=extract_files,
+        config_overrides=config_overrides,
+        master_data=master_data,
+    )
+    engine.run()
+    return engine
+
+
 def install_clean_engine_baseline(
     sess: dict,
     engine,
@@ -225,6 +272,17 @@ def install_clean_engine_baseline(
     sess['machine_redo'] = []
     if clear_machine_overrides:
         sess['machine_overrides'] = {}
+        # Actieve combinaties (F2-CF) zijn dezelfde soort wat-als-capaciteit
+        # als machine-overrides en volgen dezelfde vlag: een Reset zet ze uit,
+        # een configwijziging (clear_machine_overrides=False) laat ze staan.
+        sess['active_combinations'] = []
+        engine.active_combinations = []
+        sess['fte_norm_overrides'] = {}
+        engine.fte_norm_overrides = {}
+        sess['changeover_overrides'] = {}
+        sess['changeover_sequences'] = {}
+        if hasattr(engine, 'recalculate_fte'):
+            engine.recalculate_fte([], norm_overrides={})
     # inventory_overrides (L4 starting stock) and capacity_overrides
     # (L7/L9/L11/L12) are session-scoped edit stores. A clean engine baseline
     # implies no edits have been applied yet — reset both stores so Reset

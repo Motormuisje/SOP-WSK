@@ -25,8 +25,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from modules import boat_plan, changeover_matrix
+from modules.master_data import FTE_DATASETS
 from modules.models import (
+    FTE_PARAM_DEFAULTS,
     Machine,
+    MachineCombination,
     MachineCost,
     Material,
     RawMaterialCost,
@@ -49,8 +53,43 @@ SHEET_MATERIAL_COSTS = 'Grondstofkosten'
 SHEET_MACHINE_COSTS = 'Machinekosten'
 SHEET_VALUATION = 'Waardering'
 
+# F2-CF workbench datasets. Sheet per dataset, same keyed-table shape as the
+# rest. These sheets are OPTIONAL on import: a workbook exported by an older
+# build has none of them, and refusing it would strand every existing copy.
+SHEET_STAFFING = 'Bemensing'
+SHEET_LABOR_RATES = 'Loonkosten'
+SHEET_COMBINATIONS = 'Machinecombinaties'
+SHEET_INDIRECT = 'Indirecte activiteiten'
+SHEET_THROUGHPUT = 'Doorzet-overrides'
+SHEET_BENCHMARK = 'Benchmark doorzet'
+
+SHEET_CHANGEOVER = 'Omsteltijden'
+
+# Botenplanning: één regel per boot (materiaal, maand, hoeveelheid). Ook dit
+# blad is bij import optioneel: ontbreekt het, dan blijven de boten van de app
+# staan. Een blad met alleen de kopregel betekent: geen boten.
+SHEET_BOATS = 'Botenplanning'
+_BOAT_HEADERS = ['material', 'maand', 'hoeveelheid']
+
+# Omsteltijden per overgang: één regel per overgang met een eigen tijd. Zelfde
+# regels als het blad Botenplanning: optioneel bij import, en alleen de kopregel
+# betekent "geen eigen tijden".
+SHEET_TRANSITIONS = 'Omsteltijden per overgang'
+_TRANSITION_HEADERS = ['machine', 'van', 'naar', 'uren']
+
+FTE_DATASET_SHEETS = {
+    'staffing_norms': SHEET_STAFFING,
+    'labor_rates': SHEET_LABOR_RATES,
+    'machine_combinations': SHEET_COMBINATIONS,
+    'indirect_activities': SHEET_INDIRECT,
+    'throughput_overrides': SHEET_THROUGHPUT,
+    'benchmark_throughput': SHEET_BENCHMARK,
+    'changeover_times': SHEET_CHANGEOVER,
+}
+
 _KEY_COLUMN = 'sleutel'
 _AVAILABILITY_PREFIX = 'beschikbaarheid '
+_FTE_PARAM_PREFIX = 'params.'
 
 
 def _field_names(dc) -> List[str]:
@@ -66,8 +105,15 @@ def _casters(dc) -> Dict[str, callable]:
     strings here — hydration converts them.
     """
     hints = typing.get_type_hints(dc)
-    defaults = {f.name: f.default for f in dataclasses.fields(dc)
-                if f.default is not dataclasses.MISSING}
+    defaults = {}
+    for f in dataclasses.fields(dc):
+        if f.default is not dataclasses.MISSING:
+            defaults[f.name] = f.default
+        elif f.default_factory is not dataclasses.MISSING:  # type: ignore[misc]
+            # list/dict fields (machine_codes, throughput_factor_by_machine)
+            # carry their default through a factory; without this an empty
+            # cell fell through to '' and hydration raised on the wrong type.
+            defaults[f.name] = f.default_factory()  # type: ignore[misc]
     casters = {}
     for name, hint in hints.items():
         origin = typing.get_origin(hint)
@@ -81,33 +127,85 @@ def _casters(dc) -> Dict[str, callable]:
     return casters
 
 
+def _empty_value(inner, origin, optional, default):
+    """What an empty cell means: the dataclass default, else the type's zero."""
+    if default is not dataclasses.MISSING:
+        # Copy: a shared mutable default would let two rows of the same sheet
+        # alias one list.
+        if isinstance(default, list):
+            return list(default)
+        if isinstance(default, dict):
+            return dict(default)
+        return default.value if hasattr(default, 'value') else default
+    if optional:
+        return None
+    if inner is bool:
+        return False
+    if inner is int:
+        return 0
+    if inner is float:
+        return 0.0
+    if origin in (list, set, tuple):
+        return []
+    if origin is dict:
+        return {}
+    return ''
+
+
 def _make_caster(inner, optional, default):
+    origin = typing.get_origin(inner)
+    args = typing.get_args(inner)
+
     def cast(value):
-        empty = value is None or (isinstance(value, str) and not value.strip())
-        if empty:
-            # An empty cell means "the default", exactly like an absent value
-            # in the dataclass — is_active must default to True, not False.
-            if default is not dataclasses.MISSING:
-                return default.value if hasattr(default, 'value') else default
-            if optional:
-                return None
-            if inner is bool:
-                return False
-            if inner is int:
-                return 0
-            if inner is float:
-                return 0.0
-            return ''
-        if inner is bool:
-            return _to_bool(value)
-        if inner is int:
-            return int(float(value))
-        if inner is float:
-            return float(value)
-        if inner is str:
-            return str(value).strip()
-        return value  # enums-as-strings, dicts — passed through
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return _empty_value(inner, origin, optional, default)
+        if inner in (bool, int, float, str):
+            return _scalar(inner, value)
+        if origin in (list, set, tuple):
+            return [_scalar(args[0] if args else str, part)
+                    for part in _split_cells(value)]
+        if origin is dict:
+            return _parse_pairs(value, args[1] if len(args) > 1 else str)
+        return value  # enums-as-strings — passed through
     return cast
+
+
+def _split_cells(value) -> List[str]:
+    return [part.strip() for part in str(value).split(',') if part.strip()]
+
+
+def _scalar(item_type, text):
+    """Cell/fragment -> scalar. Deliberately as strict as the pre-F2-CF caster:
+    a decimal comma stays an error, because inside a list/map cell the comma is
+    the separator and '0,8' cannot mean both."""
+    if item_type is float:
+        return float(text)
+    if item_type is int:
+        return int(float(text))
+    if item_type is bool:
+        return _to_bool(text)
+    return str(text).strip()
+
+
+def _parse_pairs(value, value_type) -> dict:
+    """'PBA01:0.8, PBA02:1' -> {'PBA01': 0.8, 'PBA02': 1.0}.
+
+    A malformed fragment is a typo in a hand-edited sheet and must be rejected,
+    not silently dropped: a dropped per-machine factor reads as 'no effect'.
+    """
+    out = {}
+    for fragment in _split_cells(value):
+        parts = fragment.split(':')
+        if len(parts) != 2 or not parts[0].strip():
+            raise MasterWorkbookError(
+                f'"{fragment}" is geen "SLEUTEL:waarde"-paar.')
+        try:
+            out[parts[0].strip()] = _scalar(value_type, parts[1])
+        except ValueError as exc:
+            raise MasterWorkbookError(
+                f'Waarde bij "{parts[0].strip()}" is geen getal '
+                f'("{parts[1].strip()}").') from exc
+    return out
 
 
 def _to_bool(value) -> bool:
@@ -163,6 +261,10 @@ def export_master_workbook(master: dict, path, site: str,
     ]
     for shift_name, hours in sorted((fte.get('shift_hours') or {}).items()):
         fte_rows.append((f'shift_hours.{shift_name}', hours))
+    params = fte.get('params') or {}
+    for name in sorted(set(FTE_PARAM_DEFAULTS) | set(params)):
+        fte_rows.append((f'{_FTE_PARAM_PREFIX}{name}',
+                         params.get(name, FTE_PARAM_DEFAULTS.get(name))))
     _write_kv(wb, SHEET_FTE, fte_rows)
 
     _write_table(wb, SHEET_MATERIALS, _field_names(Material),
@@ -211,6 +313,20 @@ def export_master_workbook(master: dict, path, site: str,
     _write_kv(wb, SHEET_VALUATION,
               [(name, vp.get(name)) for name in _field_names(ValuationParameters)])
 
+    _write_fte_dataset_sheets(wb, master)
+
+    _write_table(wb, SHEET_BOATS, _BOAT_HEADERS, [
+        {'material': material, 'maand': period, 'hoeveelheid': quantity}
+        for material, months in boat_plan.normalise(master.get(boat_plan.DATASET)).items()
+        for period, quantity in months.items()])
+
+    _write_table(wb, SHEET_TRANSITIONS, _TRANSITION_HEADERS, [
+        {'machine': machine, 'van': source, 'naar': target, 'uren': hours}
+        for machine, rows in changeover_matrix.normalise(
+            master.get(changeover_matrix.DATASET)).items()
+        for source, targets in rows.items()
+        for target, hours in targets.items()])
+
     path = Path(path)
     tmp = path.with_name(path.name + '.tmp')
     wb.save(str(tmp))
@@ -237,7 +353,26 @@ def _write_keyed_table(wb, sheet, fields, keyed: dict):
     ws.append(headers)
     for key in sorted(keyed):
         item = keyed[key]
-        ws.append([key] + [item.get(f) for f in fields])
+        ws.append([key] + [_cell_value(item.get(f)) for f in fields])
+
+
+def _cell_value(value):
+    """Excel-safe rendering of the container fields the F2-CF datasets carry.
+
+    A machine list becomes 'PBA01,PBA02'; a per-machine factor map becomes
+    'PBA01:0.8,PBA02:1'. Everything else passes through untouched.
+    """
+    if isinstance(value, (list, tuple, set)):
+        return ','.join(str(v) for v in value)
+    if isinstance(value, dict):
+        return ','.join(f'{k}:{v}' for k, v in value.items())
+    return value
+
+
+def _write_fte_dataset_sheets(wb, master: dict) -> None:
+    for name, dc in FTE_DATASETS.items():
+        _write_keyed_table(wb, FTE_DATASET_SHEETS[name], _field_names(dc),
+                           master.get(name) or {})
 
 
 # ------------------------------------------------------------------- parse
@@ -306,6 +441,20 @@ def parse_master_workbook(path) -> Tuple[dict, dict]:
                 sheets[SHEET_MACHINE_COSTS], MachineCost)),
             'valuation_params': guarded(SHEET_VALUATION, lambda: _parse_valuation(vp_raw)),
         }
+        # F2-CF sheets are optional: a workbook exported before they existed
+        # must still import, and an absent sheet means "leave this dataset as
+        # the store has it" — the import route merges, it does not clear.
+        for name, dc in FTE_DATASETS.items():
+            sheet = FTE_DATASET_SHEETS[name]
+            if sheet in sheets:
+                master[name] = guarded(
+                    sheet, lambda ws=sheets[sheet], dc=dc: _parse_keyed_table(ws, dc))
+        if SHEET_BOATS in sheets:
+            master[boat_plan.DATASET] = guarded(
+                SHEET_BOATS, lambda: _parse_boats(sheets[SHEET_BOATS]))
+        if SHEET_TRANSITIONS in sheets:
+            master[changeover_matrix.DATASET] = guarded(
+                SHEET_TRANSITIONS, lambda: _parse_transitions(sheets[SHEET_TRANSITIONS]))
         return master, meta
     finally:
         wb.close()
@@ -320,14 +469,19 @@ def _read_kv(ws):
         yield str(row[0]).strip(), (row[1] if len(row) > 1 else None)
 
 
-def _read_table(ws):
+def _read_table(ws, with_row_numbers: bool = False):
+    """Rijen van een tabelblad als dict. Met with_row_numbers komt het ECHTE
+    bladrijnummer mee: lege scheidingsregels worden overgeslagen, dus de
+    positie in de gefilterde stroom loopt niet meer gelijk met wat de
+    gebruiker in Excel ziet — en een foutmelding die de verkeerde rij aanwijst
+    is erger dan geen rijnummer."""
     rows = ws.iter_rows(values_only=True)
     header = next(rows, None) or ()
     headers = [str(h).strip() if h is not None else '' for h in header]
-    for row in rows:
+    for number, row in enumerate(rows, start=2):
         if _is_empty_row(row):
             continue
-        yield _row_dict(headers, row)
+        yield (number, _row_dict(headers, row)) if with_row_numbers else _row_dict(headers, row)
 
 
 def _parse_pap_entries(raw_value) -> dict:
@@ -399,13 +553,17 @@ def _parse_config(raw: dict) -> dict:
 
 def _parse_fte(raw: dict) -> dict:
     shift_hours = {}
+    params = dict(FTE_PARAM_DEFAULTS)
     for key, value in raw.items():
         if key.startswith('shift_hours.') and value is not None:
             shift_hours[key[len('shift_hours.'):]] = float(value)
+        elif key.startswith(_FTE_PARAM_PREFIX) and value is not None:
+            params[key[len(_FTE_PARAM_PREFIX):]] = float(value)
     return {
         'fte_hours_per_year': float(raw.get('fte_hours_per_year') or 1492),
         'shift_hours': shift_hours,
         'default_shift_name': str(raw.get('default_shift_name') or '3-shift system'),
+        'params': params,
     }
 
 
@@ -456,14 +614,30 @@ def _parse_machines(ws) -> list:
 
 
 def _parse_keyed_table(ws, dc) -> dict:
+    """Blad met een sleutelkolom → {sleutel: record}.
+
+    Twee rijen met dezelfde sleutel zijn een fout, geen keuze: de tweede
+    overschreef de eerste stil, dus de helft van een gekopieerde regel
+    verdween zonder dat de importdiff iets liet zien. Bij handmatig bewerkte
+    werkboeken is dupliceren juist de normale manier om een regel toe te
+    voegen — en dan de sleutel vergeten aan te passen de normale vergissing.
+    """
     casters = _casters(dc)
     fields = _field_names(dc)
     keyed = {}
-    for row in _read_table(ws):
+    seen_rows = {}
+    for number, row in _read_table(ws, with_row_numbers=True):
         key = row.get(_KEY_COLUMN)
         if key is None or str(key).strip() == '':
             continue
-        keyed[str(key).strip()] = {f: casters[f](row.get(f)) for f in fields}
+        key = str(key).strip()
+        if key in keyed:
+            raise MasterWorkbookError(
+                f'Blad "{ws.title}": sleutel "{key}" staat twee keer '
+                f'(rij {seen_rows[key]} en rij {number}). Geef elke rij een '
+                f'eigen sleutel — anders verdwijnt er stil één.')
+        seen_rows[key] = number
+        keyed[key] = {f: casters[f](row.get(f)) for f in fields}
     return keyed
 
 
@@ -487,6 +661,69 @@ def _parse_purchase(ws) -> dict:
         # importroute behoudt de actuals van de huidige store.
         'actuals': {},
     }
+
+
+def _boat_month(value) -> str:
+    """'2026-11', of een datumcel: Excel maakt van een getypte maand graag een datum."""
+    if hasattr(value, 'strftime'):
+        return value.strftime('%Y-%m')
+    text = str(value if value is not None else '').strip()
+    if _ISO_DATE_RE.match(text):
+        return text[:7]
+    return text
+
+
+def _parse_boats(ws) -> dict:
+    plan: Dict[str, Dict[str, float]] = {}
+    for number, row in _read_table(ws, with_row_numbers=True):
+        material = str(row.get('material') if row.get('material') is not None else '').strip()
+        if isinstance(row.get('material'), float) and row['material'].is_integer():
+            material = str(int(row['material']))
+        if not material:
+            raise ValueError(f'rij {number}: het materiaalnummer ontbreekt.')
+        period = _boat_month(row.get('maand'))
+        quantity = row.get('hoeveelheid')
+        if quantity is None or (isinstance(quantity, str) and not quantity.strip()):
+            # Niet stil overslaan: een blad vol regels zonder hoeveelheid zou
+            # als 'geen boten' gelezen worden en de planning van de app wissen.
+            raise ValueError(f'rij {number}: de hoeveelheid ontbreekt. Verwijder de regel '
+                             f'om de boot te schrappen.')
+        if isinstance(quantity, str):
+            quantity = float(quantity)
+        months = plan.setdefault(material, {})
+        if period in months:
+            raise ValueError(f'rij {number}: {material} heeft al een boot in {period}.')
+        months[period] = quantity
+    return boat_plan.normalise(plan)
+
+
+def _cell_code(value) -> str:
+    """Een code uit een cel: Excel maakt van een materiaalnummer graag een getal."""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value if value is not None else '').strip()
+
+
+def _parse_transitions(ws) -> dict:
+    matrix: Dict[str, Dict[str, Dict[str, float]]] = {}
+    for number, row in _read_table(ws, with_row_numbers=True):
+        machine = _cell_code(row.get('machine'))
+        source = _cell_code(row.get('van'))
+        target = _cell_code(row.get('naar'))
+        if not machine or not source or not target:
+            raise ValueError(f'rij {number}: machine, van en naar moeten alle drie ingevuld zijn.')
+        hours = row.get('uren')
+        if hours is None or (isinstance(hours, str) and not hours.strip()):
+            # Niet stil overslaan: een leeg veld is geen 0 uur.
+            raise ValueError(f'rij {number}: de omsteltijd ontbreekt. Verwijder de regel '
+                             f'om de machinetijd te laten gelden.')
+        if isinstance(hours, str):
+            hours = float(hours.replace(',', '.'))
+        targets = matrix.setdefault(machine, {}).setdefault(source, {})
+        if target in targets:
+            raise ValueError(f'rij {number}: {machine} heeft al een tijd van {source} naar {target}.')
+        targets[target] = hours
+    return changeover_matrix.normalise(matrix)
 
 
 # ------------------------------------------------------------ equivalents
@@ -515,9 +752,15 @@ def absorb_equivalents(previous, incoming):
     would flag those as changes and a confirmed no-op import would churn
     the store. Genuine edits pass through untouched."""
     if isinstance(incoming, dict) and isinstance(previous, dict):
-        for key, value in incoming.items():
+        for key, value in list(incoming.items()):
             if key in previous:
                 incoming[key] = absorb_equivalents(previous[key], value)
+            elif value is None:
+                # Een veld dat in de store nog niet bestond (bv. cost_per_hour
+                # van vóór fase 1b) en uit het werkboek als lege cel terugkomt
+                # is geen wijziging: weglaten, anders meldt elke ongewijzigde
+                # rondgang 'gewijzigd' en bumpt bevestigen de versie.
+                del incoming[key]
         return incoming
     if isinstance(incoming, list) and isinstance(previous, list):
         prev_by_id = {ident: p for p in previous

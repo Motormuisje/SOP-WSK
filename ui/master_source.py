@@ -32,8 +32,10 @@ class MasterSource:
     file_path: Optional[str]     # base workbook path; None on the store path
     master_data: Optional[dict]  # store payload for the engine (overlay or full)
     label: str                   # user-facing description, stored on the session
-    # Storeversie waaruit master_data komt (None zonder store). De controle
-    # van een upload legt vast tegen welke masterdata de bestanden gelezen zijn.
+    # Storeversie waaruit master_data komt (None zonder store). De werkbank
+    # stuurt hem mee als base_version bij het opslaan van bemensingsnormen:
+    # de HUIDIGE versie melden zou een wijziging die deze engine nog niet
+    # kent stil overschrijven in plaats van een 409 te geven.
     version: Optional[int] = None
 
     def apply_to_session(self, sess: dict) -> None:

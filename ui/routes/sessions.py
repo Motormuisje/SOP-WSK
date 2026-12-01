@@ -9,6 +9,7 @@ from typing import Callable
 
 from flask import Blueprint, jsonify, request
 
+from ui.locks import serialized_with_rebuilds
 from ui.parsers import format_purchased_and_produced
 
 
@@ -106,8 +107,13 @@ def create_sessions_blueprint(
         }
 
     @bp.route('/api/sessions/snapshot', methods=['POST'])
+    @serialized_with_rebuilds
     def snapshot_session():
-        """Duplicate the active session, including all edits, as a named instance."""
+        """Duplicate the active session, including all edits, as a named instance.
+
+        Under the rebuild lock: a rebuild in progress (or a write to the source
+        files, docs/producten-naar-bronbestanden.md) can have the session half
+        switched, and a failed write removes the folder a copy would point at."""
         req = request.get_json() or {}
         name = req.get('name', '').strip()
         if not name:
@@ -155,6 +161,25 @@ def create_sessions_blueprint(
                 if sess.get('engine') is not None
                 else copy.deepcopy(sess.get('machine_overrides', {}))
             ),
+            # Actieve machinecombinaties (F2-CF) zijn dezelfde soort
+            # wat-als-capaciteitsstaat als machine_overrides. Zonder deze regel
+            # startte het duplicaat met een lege set: dezelfde naam, andere FTE,
+            # andere loonkosten en een andere EBITDA dan de instantie waarvan
+            # het een kopie heet te zijn — zonder melding.
+            'active_combinations': list(
+                getattr(sess.get('engine'), 'active_combinations', None)
+                if sess.get('engine') is not None
+                and getattr(sess.get('engine'), 'active_combinations', None) is not None
+                else (sess.get('active_combinations') or [])
+            ),
+            'fte_norm_overrides': dict(
+                getattr(sess.get('engine'), 'fte_norm_overrides', None)
+                if sess.get('engine') is not None
+                and getattr(sess.get('engine'), 'fte_norm_overrides', None) is not None
+                else (sess.get('fte_norm_overrides') or {})
+            ),
+            'changeover_overrides': dict(sess.get('changeover_overrides') or {}),
+            'changeover_sequences': {k: list(v) for k, v in (sess.get('changeover_sequences') or {}).items()},
             'reset_baseline': copy.deepcopy(sess.get('reset_baseline')),
             'forecast_defaults': copy.deepcopy(
                 (getattr(sess.get('engine'), 'config_overrides', None) or {}).get('forecast_defaults')

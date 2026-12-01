@@ -15,7 +15,9 @@ from collections import defaultdict
 from modules.models import (
     Material, BOMItem, RoutingItem, Machine, MachineGroup,
     SafetyStockConfig, PlanningConfig, ProductType, ShiftSystem,
-    ValuationParameters, SalesPriceItem, RawMaterialCost, MachineCost
+    ValuationParameters, SalesPriceItem, RawMaterialCost, MachineCost,
+    BenchmarkThroughput, FTE_PARAM_DEFAULTS, IndirectActivity, LaborRate,
+    MachineCombination, StaffingNorm, ThroughputOverride,
 )
 
 # Some sites paste their SAP stock export as raw text, so numeric cells arrive
@@ -120,10 +122,30 @@ class DataLoader:
         self.fte_hours_per_year: float = 1492
         self.shift_hours: Dict[str, float] = {}
         self.default_shift_name: str = '3-shift system'  # VBA default: FTE sheet row 4 (second dropdown option)
+        # F2-CF master data. Empty on the xlsm path (the legacy workbook has no
+        # sheets for them); filled by the app-managed master store. The FTE
+        # engine is the only consumer, so an empty set means "no workbench
+        # numbers", never a changed planning number.
+        self.fte_params: Dict[str, float] = dict(FTE_PARAM_DEFAULTS)
+        self.staffing_norms: Dict[str, StaffingNorm] = {}
+        self.labor_rates: Dict[str, LaborRate] = {}
+        self.machine_combinations: Dict[str, MachineCombination] = {}
+        self.indirect_activities: Dict[str, IndirectActivity] = {}
+        self.throughput_overrides: Dict[str, ThroughputOverride] = {}
+        self.benchmark_throughput: Dict[str, BenchmarkThroughput] = {}
+        # Storeversie waaruit de F2-CF-datasets hierboven komen (None op het
+        # werkboekpad). De werkbank gebruikt hem als base_version bij opslaan.
+        self.fte_master_version = None
         self.purchase_lead_times: Dict[str, int] = {}
         self.purchase_moq: Dict[str, float] = {}
         self.purchase_actuals: Dict[str, Dict[str, float]] = {}
         self.purchase_sheet_materials: Set[str] = set()
+        # Botenplanning (modules/boat_plan.py): vaste aanvoer per materiaal en
+        # maand uit de masterdata van de app. Een werkboek kent ze niet.
+        self.boat_plan: Dict[str, Dict[str, float]] = {}
+        # Omsteltijden per overgang (modules/changeover_matrix.py): per machine
+        # van product naar product, uit de masterdata van de app.
+        self.changeover_transitions: Dict[str, Dict[str, Dict[str, float]]] = {}
         self.purchased_and_produced: Dict[str, float] = {}
         self.bom_levels: Dict[str, int] = {}
         # BOM cycles found in the workbook (BUGS.md M6): detected and warned
@@ -236,8 +258,9 @@ class DataLoader:
             if self.master_data is not None:
                 from modules.master_data import overlay_master_data
                 overlay_master_data(self, self.master_data)
-                print(f"  Master store overlay: {len(self.master_data.get('materials') or [])} "
-                      f"materialen (app is bron van waarheid)")
+                if getattr(self, 'master_overlay_skipped', None) is None:
+                    print(f"  Master store overlay: {len(self.master_data.get('materials') or [])} "
+                          f"materialen (app is bron van waarheid)")
             self._apply_valuation_overrides()
 
         # UoM-guard en masterdata-consistentie draaien op de DEFINITIEVE
